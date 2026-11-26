@@ -1,0 +1,1284 @@
+/* ---------------------------------------------------------------
+   私人笔记库 · 前端逻辑（无构建，原生 JS）
+   --------------------------------------------------------------- */
+const $ = (sel, root = document) => root.querySelector(sel);
+const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
+
+const esc = (s) =>
+  String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+/* --------------------------------- 图标 ---------------------------------- */
+const svg = (p) =>
+  `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
+
+const ICONS = {
+  inbox: svg('<path d="M3 13h4l1.6 2.6h6.8L17 13h4"/><path d="M5.4 5.6h13.2L21 13v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4l2.4-7.4Z"/>'),
+  folder: svg('<path d="M3 8.5A2.5 2.5 0 0 1 5.5 6H9l2 2.2h7A2.5 2.5 0 0 1 20.5 10.5v6A2.5 2.5 0 0 1 18 19H5.5A2.5 2.5 0 0 1 3 16.5v-8Z"/>'),
+  calendar: svg('<rect x="3.5" y="5" width="17" height="15" rx="2.5"/><path d="M8 3v4M16 3v4M3.5 10h17"/>'),
+  code: svg('<path d="m9 8-4 4 4 4M15 8l4 4-4 4"/>'),
+  bulb: svg('<path d="M9.5 18h5M10.5 21h3"/><path d="M12 3a6 6 0 0 0-3.4 10.9V16h6.8v-2.1A6 6 0 0 0 12 3Z"/>'),
+  book: svg('<path d="M4 5.5A2.5 2.5 0 0 1 6.5 3H19v15H6.5A2.5 2.5 0 0 0 4 20.5v-15Z"/><path d="M19 18v3H6.5A2.5 2.5 0 0 1 4 18.5"/>'),
+  layers: svg('<path d="m12 3 8 4.5-8 4.5-8-4.5L12 3Z"/><path d="m4 12 8 4.5 8-4.5M4 16.5 12 21l8-4.5"/>'),
+  grid: svg('<rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/>'),
+  file: svg('<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v4h4"/>'),
+  check: svg('<path d="m5 13 4.5 4.5L19 7"/>'),
+  archive: svg('<rect x="3.5" y="4.5" width="17" height="4" rx="1.4"/><path d="M5 8.5V19a1.5 1.5 0 0 0 1.5 1.5h11A1.5 1.5 0 0 0 19 19V8.5M10 12.5h4"/>'),
+  star: svg('<path d="m12 4 2.5 5.2 5.5.8-4 3.9 1 5.6-5-2.7-5 2.7 1-5.6-4-3.9 5.5-.8L12 4Z"/>'),
+  tag: svg('<path d="M4 12.3V5.5A1.5 1.5 0 0 1 5.5 4h6.8a2 2 0 0 1 1.4.6l6 6a2 2 0 0 1 0 2.8l-5.8 5.8a2 2 0 0 1-2.8 0l-6-6a2 2 0 0 1-.6-1.4Z"/><circle cx="8.6" cy="8.6" r="1.2"/>'),
+};
+
+const ICON_BACK = svg('<path d="m14 6-6 6 6 6"/>');
+const ICON_PIN = svg('<path d="M9 4h6l-1.2 5.2 3.2 3.3H7l3.2-3.3L9 4Z"/><path d="M12 12.5V20"/>');
+
+const ARROW_UP = svg('<path d="m6 14 6-6 6 6"/>');
+const ARROW_DOWN = svg('<path d="m6 10 6 6 6-6"/>');
+const ICON_X = svg('<path d="m7 7 10 10M17 7 7 17"/>');
+
+const ICON_KEYS = Object.keys(ICONS);
+const ICON_HUE = { inbox: 218, folder: 262, calendar: 200, code: 228, bulb: 38, book: 158, layers: 280, file: 210, tag: 330, check: 150, archive: 20, grid: 225, star: 40 };
+
+const KIND_LABEL = { doc: '文档', code: '代码', idea: '灵感', todo: '待办', clip: '摘录' };
+const STATUS_LABEL = { active: '正式', draft: '草稿', archived: '归档' };
+
+const SORTS = [
+  ['mix', '综合'],
+  ['updated', '最近更新'],
+  ['words', '字数最多'],
+  ['title', '标题'],
+];
+
+const VIEW_LABEL = { triple: '三平铺', grid: '网格', list: '列表' };
+
+/* --------------------------------- 状态 ---------------------------------- */
+const state = {
+  groups: [],
+  categories: [],
+  tags: [],
+  notes: [],
+  view: localStorage.getItem('notes.view') || 'triple',
+  sort: 'mix',
+  nav: { type: 'all', id: null },
+  q: '',
+  editNav: false,
+  route: 'list',   // list | detail | edit
+  currentId: null,
+  draft: null,
+  tab: 'write',    // write | preview
+  user: 'admin',
+};
+
+/* --------------------------------- 请求 ---------------------------------- */
+async function api(path, { method = 'GET', body } = {}) {
+  const res = await fetch('/api' + path, {
+    method,
+    headers: { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.status === 401 && path !== '/login') {
+    showLogin();
+    throw new Error('unauthorized');
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    const err = new Error(data.message || data.error || '请求失败');
+    err.code = data.error;
+    throw err;
+  }
+  return data;
+}
+
+let toastTimer = null;
+function toast(msg, isErr = false) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.toggle('err', isErr);
+  el.hidden = false;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => (el.hidden = true), 2200);
+}
+
+/* -------------------------------- 视图切换 ------------------------------- */
+function showLogin() {
+  $('#appView').hidden = true;
+  $('#loginView').hidden = false;
+  setTimeout(() => $('#loginPassword')?.focus(), 60);
+}
+
+function showApp() {
+  $('#loginView').hidden = true;
+  $('#appView').hidden = false;
+}
+
+/* -------------------------------- 数据加载 ------------------------------- */
+async function loadData() {
+  const data = await api('/bootstrap');
+  state.groups = data.groups || [];
+  state.categories = data.categories || [];
+  state.tags = data.tags || [];
+  state.notes = (data.notes || []).map((n) => ({ ...n, tags: n.tags || [] }));
+  renderAll();
+}
+
+/* -------------------------------- 渲染主体 ------------------------------- */
+function renderAll() {
+  renderNav();
+  renderSorts();
+  renderViews();
+  renderRoute();
+}
+
+function tagById(id) {
+  return state.tags.find((t) => t.id === id) || null;
+}
+function catById(id) {
+  return state.categories.find((c) => c.id === id) || null;
+}
+function tagNames(n) {
+  return (n.tags || []).map((id) => tagById(id)?.name || '').join(' ');
+}
+
+function currentLabel() {
+  const nav = state.nav;
+  if (nav.type === 'cat') return catById(nav.id)?.name || '分类';
+  if (nav.type === 'tag') return `#${tagById(nav.id)?.name || '标签'}`;
+  if (nav.type === 'uncat') return '未分类';
+  return '全部笔记';
+}
+
+function renderHead() {
+  const total = state.notes.length;
+  const words = state.notes.reduce((sum, n) => sum + (n.word_count || 0), 0);
+  const label = currentLabel();
+  const note = state.route === 'detail' ? noteById(state.currentId) : null;
+
+  $('#pageTitle').textContent = label;
+  $('#pageSub').textContent = `${total} 篇笔记 · ${state.categories.length} 个分类 · ${state.tags.length} 个标签 · 合计 ${fmtNum(words)} 字`;
+
+  let crumb = label;
+  if (state.route === 'settings') crumb = '设置';
+  if (state.route === 'detail') crumb = note ? note.title || '无标题笔记' : label;
+  if (state.route === 'edit') crumb = state.draft && state.draft.id ? '编辑笔记' : '新建笔记';
+  $('#crumb').textContent = crumb;
+  $('#crumb').title = crumb;
+
+  const btn = $('#editNavBtn');
+  btn.textContent = state.editNav ? '完成编辑' : '编辑导航';
+  btn.classList.toggle('is-editing', state.editNav);
+  $('#settingsBtn').classList.toggle('is-active', state.route === 'settings');
+}
+
+/* --------------------------------- 导航 ---------------------------------- */
+function renderNav() {
+  const total = state.notes.length;
+  const uncat = state.notes.filter((n) => !n.category_id).length;
+  let html = '';
+  let virtualDone = false;
+
+  state.groups.forEach((g) => {
+    const isTagGroup = g.kind === 'tag';
+    const items = isTagGroup ? state.tags : state.categories.filter((c) => c.group_id === g.id);
+    html += '<div class="nav-group">';
+
+    if (state.editNav) {
+      html += `<div class="nav-group-head">
+          <input class="nav-group-title-input" data-group-name="${g.id}" value="${esc(g.name)}" />
+          <button class="mini-btn danger" data-group-del="${g.id}" title="删除分组">✕</button>
+        </div>`;
+    } else {
+      html += `<div class="nav-group-head"><span class="nav-group-title">${esc(g.name)}</span></div>`;
+    }
+
+    // 第一个分类分组前插入虚拟项
+    if (!isTagGroup && !virtualDone) {
+      virtualDone = true;
+      html += navRow({ type: 'all', label: '全部笔记', count: total, icon: 'grid', active: state.nav.type === 'all' });
+      html += navRow({ type: 'uncat', label: '未分类', count: uncat, icon: 'inbox', active: state.nav.type === 'uncat' });
+    }
+
+    items.forEach((item) => {
+      const count = isTagGroup
+        ? state.notes.filter((n) => (n.tags || []).includes(item.id)).length
+        : state.notes.filter((n) => n.category_id === item.id).length;
+      if (isTagGroup) {
+        html += navTagRow(item, count);
+      } else {
+        html += navRow({
+          type: 'cat',
+          id: item.id,
+          label: item.name,
+          count,
+          icon: item.icon,
+          hue: ICON_HUE[item.icon] ?? 262,
+          active: state.nav.type === 'cat' && state.nav.id === item.id,
+          editable: true,
+        });
+      }
+    });
+
+    if (state.editNav) {
+      html += `<button class="nav-add" data-add="${isTagGroup ? 'tag' : 'cat'}" data-group="${g.id}">＋ 新增${isTagGroup ? '标签' : '分类'}</button>`;
+    } else if (!items.length && (isTagGroup || virtualDone)) {
+      html += `<div class="nav-empty">还没有${isTagGroup ? '标签' : '分类'}，点「编辑导航」添加</div>`;
+    }
+    html += '</div>';
+  });
+
+  if (state.editNav) {
+    html += '<button class="nav-add" data-add="group" style="margin-top:10px">＋ 新增分组</button>';
+  }
+
+  $('#navBody').innerHTML = html;
+}
+
+function navRow({ type, id, label, count, icon, hue, active, editable }) {
+  const ico = ICONS[icon] || ICONS.folder;
+  if (state.editNav && editable) {
+    return `<div class="nav-item is-edit" data-edit-type="cat" data-id="${id}">
+      <button class="mini-btn" data-act="icon" title="换图标">${ico}</button>
+      <span class="nav-edit-name">${esc(label)}</span>
+      <button class="mini-btn" data-act="up" title="上移">${ARROW_UP}</button>
+      <button class="mini-btn" data-act="down" title="下移">${ARROW_DOWN}</button>
+      <button class="mini-btn danger" data-act="del" title="删除">${ICON_X}</button>
+    </div>`;
+  }
+  return `<button class="nav-item ${active ? 'is-active' : ''}" data-nav="${type}" ${id ? `data-id="${id}"` : ''}>
+    <span class="nav-ico">${ico}</span>
+    <span class="nav-label">${esc(label)}</span>
+    <span class="nav-count">${count}</span>
+  </button>`;
+}
+
+function navTagRow(tag, count) {
+  if (state.editNav) {
+    return `<div class="nav-item is-edit" data-edit-type="tag" data-id="${tag.id}">
+      <span class="nav-dot" style="--hue:${tag.hue}"></span>
+      <span class="nav-edit-name">${esc(tag.name)}</span>
+      <button class="mini-btn" data-act="up" title="上移">${ARROW_UP}</button>
+      <button class="mini-btn" data-act="down" title="下移">${ARROW_DOWN}</button>
+      <button class="mini-btn danger" data-act="del" title="删除">${ICON_X}</button>
+    </div>`;
+  }
+  const active = state.nav.type === 'tag' && state.nav.id === tag.id;
+  return `<button class="nav-item ${active ? 'is-active' : ''}" data-nav="tag" data-id="${tag.id}">
+    <span class="nav-dot" style="--hue:${tag.hue}"></span>
+    <span class="nav-label">${esc(tag.name)}</span>
+    <span class="nav-count">${count}</span>
+  </button>`;
+}
+
+/* --------------------------------- 排序 ---------------------------------- */
+function renderSorts() {
+  $('#sorts').innerHTML = SORTS.map(
+    ([key, label]) =>
+      `<button class="sort-btn ${state.sort === key ? 'is-active' : ''}" data-sort="${key}">${label}</button>`,
+  ).join('');
+}
+
+function renderViews() {
+  $$('#views button').forEach((b) => b.classList.toggle('is-active', b.dataset.view === state.view));
+}
+
+/* -------------------------------- 列表渲染 ------------------------------- */
+function visibleNotes() {
+  let list = state.notes.slice();
+  const nav = state.nav;
+
+  if (nav.type === 'cat') list = list.filter((n) => n.category_id === nav.id);
+  if (nav.type === 'uncat') list = list.filter((n) => !n.category_id);
+  if (nav.type === 'tag') list = list.filter((n) => (n.tags || []).includes(nav.id));
+
+  const q = state.q.trim().toLowerCase();
+  if (q) {
+    list = list.filter((n) =>
+      `${n.title}\n${n.content}\n${tagNames(n)}`.toLowerCase().includes(q),
+    );
+  }
+
+  const byTime = (a, b) => new Date(b.updated_at) - new Date(a.updated_at);
+  if (state.sort === 'mix') {
+    list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || byTime(a, b));
+  } else if (state.sort === 'updated') {
+    list.sort(byTime);
+  } else if (state.sort === 'words') {
+    list.sort((a, b) => (b.word_count || 0) - (a.word_count || 0));
+  } else if (state.sort === 'title') {
+    list.sort((a, b) => String(a.title).localeCompare(String(b.title), 'zh-CN'));
+  }
+  return list;
+}
+
+function renderGrid() {
+  const list = visibleNotes();
+  const grid = $('#grid');
+  grid.className = `grid view-${state.view}`;
+  $('#resultCount').textContent = `${list.length} 个笔记`;
+
+  if (!list.length) {
+    const msg = state.q
+      ? `没有匹配「${esc(state.q)}」的笔记`
+      : state.notes.length === 0
+        ? '笔记库还是空的'
+        : '这个视图下还没有笔记';
+    const tip = state.q
+      ? '换个关键词，或清空搜索框。'
+      : '点右上角「新建笔记」，写下第一条。';
+    grid.innerHTML = `<div class="empty">
+      <strong>${msg}</strong>
+      <span>${tip}</span>
+    </div>`;
+    return;
+  }
+
+  grid.innerHTML = list.map(noteCard).join('');
+}
+
+function noteCard(n) {
+  const cat = catById(n.category_id);
+  const hue = cat ? ICON_HUE[cat.icon] ?? 262 : 220;
+  const tags = (n.tags || []).map(tagById).filter(Boolean);
+  const words = n.word_count || 0;
+  const mins = Math.max(1, Math.round(words / 320));
+
+  return `<article class="note-card" data-note="${n.id}">
+    <div class="card-top">
+      <div class="card-ico" style="--hue:${hue}">${ICONS[cat?.icon] || ICONS.file}</div>
+      <div class="card-heading">
+        <h3 title="${esc(n.title)}">${esc(n.title || '无标题笔记')}</h3>
+        <div class="card-chips">
+          <span class="chip-static">${esc(cat ? cat.name : '未分类')}</span>
+          <span class="chip-static kind-${n.kind}">${KIND_LABEL[n.kind] || '文档'}</span>
+          ${n.status === 'draft' ? '<span class="chip-static warn">草稿</span>' : ''}
+          ${n.status === 'archived' ? '<span class="chip-static">已归档</span>' : ''}
+          ${n.pinned ? '<span class="chip-static pinned">置顶</span>' : ''}
+        </div>
+      </div>
+    </div>
+    <p class="card-desc">${esc(n.excerpt || '（空白笔记）')}</p>
+    <div class="card-tags">
+      ${tags.map((t) => `<span class="tag-pill" style="--hue:${t.hue}">#${esc(t.name)}</span>`).join('')}
+    </div>
+    <div class="card-foot">
+      <div class="stats">
+        <div><b>${fmtNum(words)}</b><span>字数</span></div>
+        <div><b>${mins}</b><span>分钟</span></div>
+        <div><b>${dateShort(n.updated_at)}</b><span>更新</span></div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function fmtNum(n) {
+  return Number(n || 0).toLocaleString('zh-CN');
+}
+
+function dateShort(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+}
+
+function dateFull(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (v) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/* ------------------------------- 详情 / 编辑 ------------------------------ */
+function noteById(id) {
+  return state.notes.find((n) => n.id === id) || null;
+}
+
+function renderRoute() {
+  const isList = state.route === 'list';
+  const isSettings = state.route === 'settings';
+  $('#listView').hidden = !isList;
+  $('#detailView').hidden = isList || isSettings;
+  $('#settingsView').hidden = !isSettings;
+
+  if (isList) renderGrid();
+  else if (!isSettings) renderDetailView();
+
+  renderHead();
+}
+
+function renderDetailView() {
+  const el = $('#detailView');
+  if (state.route === 'edit') {
+    el.innerHTML = editorHTML(state.draft || emptyDraft());
+    afterEditorRender();
+  } else {
+    const note = noteById(state.currentId);
+    if (!note) {
+      goList();
+      return;
+    }
+    el.innerHTML = readHTML(note);
+  }
+  $('#content').scrollTop = 0;
+}
+
+function emptyDraft() {
+  return {
+    id: null,
+    title: '',
+    content: '',
+    category_id: state.nav.type === 'cat' ? state.nav.id : null,
+    kind: 'doc',
+    status: 'active',
+    pinned: 0,
+    tags: [],
+    word_count: 0,
+    created_at: null,
+    updated_at: null,
+  };
+}
+
+function metaItem(label, value) {
+  return `<div class="meta-item"><span>${label}</span><b>${esc(value)}</b></div>`;
+}
+
+function readHTML(n) {
+  const cat = catById(n.category_id);
+  const tags = (n.tags || []).map(tagById).filter(Boolean);
+  const words = n.word_count || 0;
+  const mins = Math.max(1, Math.round(words / 320));
+
+  return `<div class="detail">
+    <div class="detail-top">
+      <button class="back-btn" data-act="back" title="返回列表">${ICON_BACK}</button>
+    </div>
+
+    <div class="detail-head">
+      <div class="detail-ico">${ICONS[cat?.icon] || ICONS.file}</div>
+      <div class="detail-titles">
+        <h1>${esc(n.title || '无标题笔记')}</h1>
+        <div class="detail-actions">
+          <button class="btn-dark" data-act="edit">编辑</button>
+          ${n.pinned ? '<span class="chip-static pinned">置顶</span>' : ''}
+          ${n.status === 'draft' ? '<span class="chip-static warn">草稿</span>' : ''}
+          ${n.status === 'archived' ? '<span class="chip-static">已归档</span>' : ''}
+        </div>
+      </div>
+    </div>
+
+    ${tags.length ? `<div class="detail-tags">${tags.map((t) => `<span class="tag-pill" style="--hue:${t.hue}">#${esc(t.name)}</span>`).join('')}</div>` : ''}
+
+    <div class="meta-row">
+      ${metaItem('分类', cat ? cat.name : '未分类')}
+      ${metaItem('类型', KIND_LABEL[n.kind] || '文档')}
+      ${metaItem('状态', STATUS_LABEL[n.status] || '正式')}
+      ${metaItem('字数', fmtNum(words))}
+      ${metaItem('阅读', `${mins} 分钟`)}
+      ${metaItem('更新', dateShort(n.updated_at))}
+    </div>
+
+    <article class="md">${md(n.content)}</article>
+  </div>`;
+}
+
+function editorHTML(d) {
+  const catOpts = ['<option value="">未分类</option>']
+    .concat(state.categories.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`))
+    .join('');
+  const kindOpts = Object.entries(KIND_LABEL)
+    .map(([k, v]) => `<option value="${k}">${v}</option>`)
+    .join('');
+  const statusOpts = Object.entries(STATUS_LABEL)
+    .map(([k, v]) => `<option value="${k}">${v}</option>`)
+    .join('');
+
+  return `<div class="detail editor">
+    <div class="detail-top">
+      <button class="back-btn" data-act="cancel" title="返回">${ICON_BACK}</button>
+      <div class="ed-top-actions">
+        <button class="tool-btn ${d.pinned ? 'is-on' : ''}" data-act="pin" title="置顶">${ICON_PIN}</button>
+        ${d.id ? '<button class="btn-danger" data-act="delete">删除</button>' : ''}
+        <button class="btn-ghost" data-act="save">保存</button>
+      </div>
+    </div>
+
+    <input id="noteTitle" class="detail-title-input" placeholder="无标题笔记" maxlength="200" />
+
+    <div class="meta-grid">
+      <label>分类<select id="noteCat">${catOpts}</select></label>
+      <label>类型<select id="noteKind">${kindOpts}</select></label>
+      <label>状态<select id="noteStatus">${statusOpts}</select></label>
+    </div>
+
+    <div class="tag-picker" id="tagPicker"></div>
+
+    <div class="ed-bar">
+      <div class="ed-tabs">
+        <button class="${state.tab === 'write' ? 'is-active' : ''}" data-act="tab" data-tab="write">编辑</button>
+        <button class="${state.tab === 'preview' ? 'is-active' : ''}" data-act="tab" data-tab="preview">预览</button>
+      </div>
+      <span class="ed-count" id="edCount"></span>
+    </div>
+
+    <textarea id="noteContent" spellcheck="false" placeholder="用 Markdown 写：## 二级标题、**粗体**、- 列表、> 引用、三个反引号包住代码块"></textarea>
+    <div class="preview md" id="notePreview" hidden></div>
+
+    <div class="ed-foot">
+      <span id="noteMeta"></span>
+      <span>⌘S 保存 · Esc 返回</span>
+    </div>
+  </div>`;
+}
+
+function afterEditorRender() {
+  const d = state.draft;
+  if (!d) return;
+  $('#noteTitle').value = d.title || '';
+  $('#noteCat').value = d.category_id || '';
+  $('#noteKind').value = d.kind || 'doc';
+  $('#noteStatus').value = d.status || 'active';
+  $('#noteContent').value = d.content || '';
+  $('#noteMeta').textContent = d.id
+    ? `创建于 ${dateFull(d.created_at)} · 更新于 ${dateFull(d.updated_at)}`
+    : '尚未保存的新笔记';
+
+  renderTagPicker();
+  updateCount();
+  switchTab(state.tab, true);
+  $('#noteContent').addEventListener('input', updateCount);
+}
+
+function updateCount() {
+  const el = $('#noteContent');
+  const c = $('#edCount');
+  if (!el || !c) return;
+  c.textContent = `${el.value.replace(/\s/g, '').length} 字符`;
+}
+
+function switchTab(tab, silent) {
+  state.tab = tab;
+  const ta = $('#noteContent');
+  const pv = $('#notePreview');
+  if (!ta || !pv) return;
+  if (tab === 'preview') {
+    pv.innerHTML = md(ta.value);
+    pv.hidden = false;
+    ta.hidden = true;
+  } else {
+    pv.hidden = true;
+    ta.hidden = false;
+    if (!silent) ta.focus();
+  }
+  $$('.ed-tabs button').forEach((b) => b.classList.toggle('is-active', b.dataset.tab === tab));
+}
+
+function renderTagPicker() {
+  const chosen = state.draft?.tags || [];
+  const box = $('#tagPicker');
+  if (!box) return;
+  box.innerHTML =
+    state.tags
+      .map(
+        (t) =>
+          `<button class="tag-chip ${chosen.includes(t.id) ? 'is-on' : ''}" data-pick="${t.id}">#${esc(t.name)}</button>`,
+      )
+      .join('') + '<button class="tag-chip add" data-pick="__new">＋ 新标签</button>';
+}
+
+function goList() {
+  state.route = 'list';
+  state.currentId = null;
+  state.draft = null;
+  renderRoute();
+}
+
+function openNote(id) {
+  if (!noteById(id)) return;
+  state.route = 'detail';
+  state.currentId = id;
+  state.draft = null;
+  renderRoute();
+}
+
+function newNote() {
+  state.draft = emptyDraft();
+  state.route = 'edit';
+  state.currentId = null;
+  state.tab = 'write';
+  renderRoute();
+  setTimeout(() => $('#noteTitle')?.focus(), 60);
+}
+
+function startEdit() {
+  const n = noteById(state.currentId);
+  if (!n) return;
+  state.draft = { ...n, tags: [...(n.tags || [])] };
+  state.route = 'edit';
+  state.tab = 'write';
+  renderRoute();
+  setTimeout(() => $('#noteTitle')?.focus(), 60);
+}
+
+function cancelEdit() {
+  if (state.draft && state.draft.id) {
+    state.currentId = state.draft.id;
+    state.route = 'detail';
+    state.draft = null;
+    renderRoute();
+  } else {
+    goList();
+  }
+}
+
+async function saveNote() {
+  const d = state.draft;
+  if (!d) return;
+  const payload = {
+    title: $('#noteTitle').value.trim() || '无标题笔记',
+    content: $('#noteContent').value,
+    category_id: $('#noteCat').value || null,
+    kind: $('#noteKind').value,
+    status: $('#noteStatus').value,
+    pinned: d.pinned ? 1 : 0,
+    tags: d.tags,
+  };
+  const btn = $('[data-act="save"]');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '保存中…';
+  }
+  try {
+    const { note } = d.id
+      ? await api(`/notes/${d.id}`, { method: 'PATCH', body: payload })
+      : await api('/notes', { method: 'POST', body: payload });
+    state.draft = null;
+    state.currentId = note.id;
+    state.route = 'detail';
+    await loadData();
+    toast('已保存');
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '保存';
+    }
+  }
+}
+
+async function deleteNote() {
+  const id = state.route === 'edit' ? state.draft?.id : state.currentId;
+  if (!id) return;
+  if (!confirm('删除这篇笔记？该操作不可撤销。')) return;
+  try {
+    await api(`/notes/${id}`, { method: 'DELETE' });
+    state.draft = null;
+    state.currentId = null;
+    state.route = 'list';
+    await loadData();
+    toast('已删除');
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+/* ------------------------------ 迷你 Markdown ----------------------------- */
+function inlineMd(src) {
+  let out = esc(src);
+  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, text, url) =>
+    /^(https?:\/\/|mailto:)/i.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${text}</a>` : text,
+  );
+  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
+  out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+  out = out.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  return out;
+}
+
+function md(src) {
+  const blocks = [];
+  let text = String(src || '').replace(/\r\n/g, '\n');
+  text = text.replace(/```[^\n]*\n([\s\S]*?)```/g, (m, code) => {
+    blocks.push(`<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
+    return `\u0000${blocks.length - 1}\u0000`;
+  });
+
+  const lines = text.split('\n');
+  let html = '';
+  let list = null;
+  let para = [];
+  let quote = [];
+
+  const flushPara = () => {
+    if (para.length) {
+      html += `<p>${inlineMd(para.join(' '))}</p>`;
+      para = [];
+    }
+  };
+  const flushList = () => {
+    if (list) {
+      html += `</${list}>`;
+      list = null;
+    }
+  };
+  const flushQuote = () => {
+    if (quote.length) {
+      html += `<blockquote>${quote.map((q) => inlineMd(q)).join('<br />')}</blockquote>`;
+      quote = [];
+    }
+  };
+  const flushAll = () => {
+    flushPara();
+    flushList();
+    flushQuote();
+  };
+
+  for (const raw of lines) {
+    const line = raw.replace(/\s+$/, '');
+    const ph = line.match(/^\u0000(\d+)\u0000$/);
+    if (ph) {
+      flushAll();
+      html += blocks[Number(ph[1])] || '';
+      continue;
+    }
+    if (!line.trim()) {
+      flushAll();
+      continue;
+    }
+
+    const h = line.match(/^(#{1,6})\s+(.*)$/);
+    if (h) {
+      flushAll();
+      const level = Math.min(h[1].length + 1, 4);
+      html += `<h${level}>${inlineMd(h[2])}</h${level}>`;
+      continue;
+    }
+
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(line.trim())) {
+      flushAll();
+      html += '<hr />';
+      continue;
+    }
+
+    const bq = line.match(/^>\s?(.*)$/);
+    if (bq) {
+      flushPara();
+      flushList();
+      quote.push(bq[1]);
+      continue;
+    }
+    flushQuote();
+
+    const ul = line.match(/^\s*[-*+]\s+(.*)$/);
+    const ol = line.match(/^\s*\d+\.\s+(.*)$/);
+    if (ul || ol) {
+      flushPara();
+      const want = ul ? 'ul' : 'ol';
+      if (list !== want) {
+        flushList();
+        html += `<${want}>`;
+        list = want;
+      }
+      let item = (ul || ol)[1];
+      const check = item.match(/^\[( |x|X)\]\s*(.*)$/);
+      if (check) {
+        const done = check[1].toLowerCase() === 'x';
+        item = `${done ? '☑' : '☐'} ${check[2]}`;
+      }
+      html += `<li>${inlineMd(item)}</li>`;
+      continue;
+    }
+    flushList();
+
+    para.push(line);
+  }
+  flushAll();
+  return html || '<p style="color:#b3b9c8">（空白）</p>';
+}
+
+/* ------------------------------ 导航编辑逻辑 ------------------------------ */
+function moveItem(type, id, delta) {
+  const arr = type === 'tag' ? state.tags : state.categories;
+  const idx = arr.findIndex((x) => x.id === id);
+  const to = idx + delta;
+  if (idx < 0 || to < 0 || to >= arr.length) return;
+  const [item] = arr.splice(idx, 1);
+  arr.splice(to, 0, item);
+  renderNav();
+  api('/nav/reorder', { method: 'POST', body: { type: type === 'tag' ? 'tags' : 'categories', ids: arr.map((x) => x.id) } }).catch(
+    (e) => e.message !== 'unauthorized' && toast(e.message, true),
+  );
+}
+
+function startRename(el) {
+  const row = el.closest('.nav-item');
+  const type = row.dataset.editType;
+  const id = row.dataset.id;
+  const nameEl = row.querySelector('.nav-edit-name');
+  const input = document.createElement('input');
+  input.className = 'nav-rename-input';
+  input.value = nameEl.textContent;
+  nameEl.replaceWith(input);
+  input.focus();
+  input.select();
+
+  const commit = async () => {
+    const name = input.value.trim();
+    const target = type === 'tag' ? state.tags.find((t) => t.id === id) : state.categories.find((c) => c.id === id);
+    if (name && target && name !== target.name) {
+      try {
+        await api(`/${type === 'tag' ? 'tags' : 'categories'}/${id}`, { method: 'PATCH', body: { name } });
+        target.name = name;
+      } catch (e) {
+        if (e.message !== 'unauthorized') toast(e.message, true);
+      }
+    }
+    await loadData();
+  };
+  input.addEventListener('blur', commit, { once: true });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') input.blur();
+    if (e.key === 'Escape') {
+      input.value = nameEl.textContent;
+      input.blur();
+    }
+  });
+}
+
+async function cycleIcon(id) {
+  const cat = state.categories.find((c) => c.id === id);
+  if (!cat) return;
+  const i = ICON_KEYS.indexOf(cat.icon);
+  const next = ICON_KEYS[(i + 1) % ICON_KEYS.length];
+  try {
+    await api(`/categories/${id}`, { method: 'PATCH', body: { icon: next } });
+    cat.icon = next;
+    renderNav();
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+async function addItem(kind, groupId) {
+  const label = kind === 'tag' ? '标签' : '分类';
+  const name = prompt(`新${label}名称`, kind === 'tag' ? '新标签' : '新分类');
+  if (!name || !name.trim()) return;
+  try {
+    if (kind === 'tag') {
+      await api('/tags', { method: 'POST', body: { name: name.trim(), hue: Math.floor(Math.random() * 360) } });
+    } else {
+      await api('/categories', {
+        method: 'POST',
+        body: { name: name.trim(), group_id: groupId, icon: 'folder' },
+      });
+    }
+    await loadData();
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+async function removeItem(type, id) {
+  const target = type === 'tag' ? state.tags.find((t) => t.id === id) : state.categories.find((c) => c.id === id);
+  if (!target) return;
+  const tip =
+    type === 'tag'
+      ? `删除标签「${target.name}」？它会被从所有笔记上移除。`
+      : `删除分类「${target.name}」？其中的笔记会变成「未分类」。`;
+  if (!confirm(tip)) return;
+  try {
+    await api(`/${type === 'tag' ? 'tags' : 'categories'}/${id}`, { method: 'DELETE' });
+    await loadData();
+    toast('已删除');
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+/* --------------------------------- 设置 ---------------------------------- */
+function updateUserChrome() {
+  const el = $('.avatar');
+  if (el) el.textContent = (state.user || 'admin').slice(0, 1).toUpperCase();
+  el?.setAttribute('title', `已登录：${state.user || 'admin'}`);
+  const session = $('#setSessionUser');
+  if (session) session.textContent = state.user || '—';
+}
+
+function leaveEditOk() {
+  if (state.route !== 'edit') return true;
+  const title = ($('#noteTitle')?.value || '').trim();
+  const body = ($('#noteContent')?.value || '').trim();
+  if (!title && !body) return true;
+  return confirm('正在编辑，离开会丢失未保存的修改，继续？');
+}
+
+async function loadMcpInfo() {
+  try {
+    const info = await api('/settings');
+    $('#mcpUrl').value = info.mcp_url || '';
+    state.mcpUrl = info.mcp_url || '';
+    $('#pwdWarn').hidden = !info.default_password;
+  } catch (e) {
+    if (e.message !== 'unauthorized') $('#mcpMsg').textContent = '获取 MCP 地址失败';
+  }
+}
+
+async function copyMcpUrl() {
+  const text = $('#mcpUrl').value;
+  if (!text) return;
+  let ok = false;
+  try {
+    await navigator.clipboard.writeText(text);
+    ok = true;
+  } catch {
+    const el = $('#mcpUrl');
+    el.removeAttribute('readonly');
+    el.select();
+    el.setSelectionRange(0, text.length);
+    try { ok = document.execCommand('copy'); } catch { ok = false; }
+    el.setAttribute('readonly', 'readonly');
+  }
+  toast(ok ? '已复制 MCP 地址' : '复制失败，请手动选择复制');
+}
+
+async function rotateMcpKey() {
+  if (!confirm('重新生成后，之前添加过的客户端会立即失效，需要改用新地址。继续？')) return;
+  try {
+    const res = await api('/settings/mcp-key', { method: 'POST' });
+    $('#mcpUrl').value = res.mcp_url || '';
+    state.mcpUrl = res.mcp_url || '';
+    toast('已生成新的 MCP 地址');
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+function openSettings() {
+  if (!leaveEditOk()) return;
+  state.route = 'settings';
+  state.draft = null;
+  $('#setUser').value = state.user || '';
+  $('#setCurrent').value = '';
+  $('#setNew').value = '';
+  $('#setConfirm').value = '';
+  $('#setErr').textContent = '';
+  $('#setSessionUser').textContent = state.user || '—';
+  renderRoute();
+  $('#content').scrollTop = 0;
+  $('#mcpMsg').textContent = '';
+  $('#mcpUrl').value = '加载中…';
+  loadMcpInfo();
+}
+
+function closeSettings() {
+  goList();
+}
+
+async function saveSettings() {
+  const username = $('#setUser').value.trim();
+  const current = $('#setCurrent').value;
+  const next = $('#setNew').value;
+  const confirmPw = $('#setConfirm').value;
+  const err = $('#setErr');
+  err.textContent = '';
+
+  if (!username) { err.textContent = '账号不能为空'; return; }
+  if (!current) { err.textContent = '请输入当前密码以确认修改'; return; }
+  if (next && next.length < 8) { err.textContent = '新密码至少 8 位'; return; }
+  if (next !== confirmPw) { err.textContent = '两次输入的新密码不一致'; return; }
+
+  const btn = $('#saveSettings');
+  btn.disabled = true;
+  btn.textContent = '保存中…';
+  try {
+    const res = await api('/settings', {
+      method: 'POST',
+      body: { username, current_password: current, new_password: next || undefined },
+    });
+    state.user = res.username || username;
+    updateUserChrome();
+    $('#setCurrent').value = '';
+    $('#setNew').value = '';
+    $('#setConfirm').value = '';
+    $('#pwdWarn').hidden = true;
+    toast('已保存，下次用新账号登录');
+  } catch (e) {
+    err.textContent =
+      e.code === 'bad_password'
+        ? '当前密码不正确'
+        : e.code === 'weak_password'
+          ? '新密码至少 8 位'
+          : e.message || '保存失败';
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '保存';
+  }
+}
+
+/* ------------------------------- 事件绑定 -------------------------------- */
+function bindEvents() {
+  // 登录
+  $('#loginForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const username = $('#loginUser').value.trim() || 'admin';
+    const pwd = $('#loginPassword').value;
+    const btn = $('#loginBtn');
+    $('#loginErr').textContent = '';
+    btn.disabled = true;
+    btn.textContent = '验证中…';
+    try {
+      const res = await api('/login', { method: 'POST', body: { username, password: pwd } });
+      state.user = res.username || username;
+      updateUserChrome();
+      $('#loginPassword').value = '';
+      await loadData();
+      showApp();
+    } catch (e2) {
+      $('#loginErr').textContent =
+        e2.code === 'too_many_attempts' ? '尝试次数过多，请 10 分钟后再试' : '账号或密码不正确';
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '进入';
+    }
+  });
+
+  $('#logoutBtn').addEventListener('click', async () => {
+    await api('/logout', { method: 'POST' }).catch(() => {});
+    state.route = 'list';
+    state.currentId = null;
+    state.draft = null;
+    showLogin();
+  });
+
+  // 导航点击（含编辑态）
+  $('#navBody').addEventListener('click', (e) => {
+    const addBtn = e.target.closest('[data-add]');
+    if (addBtn) {
+      const kind = addBtn.dataset.add;
+      if (kind === 'group') {
+        const name = prompt('新分组名称', '新分组');
+        if (name && name.trim()) {
+          api('/groups', { method: 'POST', body: { name: name.trim(), kind: 'category' } })
+            .then(loadData)
+            .catch((err) => err.message !== 'unauthorized' && toast(err.message, true));
+        }
+        return;
+      }
+      addItem(kind, addBtn.dataset.group);
+      return;
+    }
+
+    const groupDel = e.target.closest('[data-group-del]');
+    if (groupDel) {
+      const id = groupDel.dataset.groupDel;
+      const g = state.groups.find((x) => x.id === id);
+      if (confirm(`删除分组「${g?.name || ''}」？组内分类会一并删除，笔记变为未分类。`)) {
+        api(`/groups/${id}`, { method: 'DELETE' })
+          .then(loadData)
+          .then(() => toast('分组已删除'))
+          .catch((err) => err.message !== 'unauthorized' && toast(err.message, true));
+      }
+      return;
+    }
+
+    const act = e.target.closest('[data-act]');
+    if (act) {
+      const row = act.closest('.nav-item');
+      const type = row.dataset.editType;
+      const id = row.dataset.id;
+      const action = act.dataset.act;
+      if (action === 'up') moveItem(type, id, -1);
+      if (action === 'down') moveItem(type, id, 1);
+      if (action === 'del') removeItem(type, id);
+      if (action === 'icon') cycleIcon(id);
+      if (action === 'rename') startRename(row);
+      return;
+    }
+
+    const nameEl = e.target.closest('.nav-edit-name');
+    if (nameEl && state.editNav) {
+      startRename(nameEl);
+      return;
+    }
+
+    const navBtn = e.target.closest('[data-nav]');
+    if (navBtn) {
+      if (!leaveEditOk()) return;
+      state.nav = { type: navBtn.dataset.nav, id: navBtn.dataset.id || null };
+      state.route = 'list';
+      state.currentId = null;
+      state.draft = null;
+      renderNav();
+      renderRoute();
+    }
+  });
+
+  // 分组名修改
+  $('#navBody').addEventListener('change', async (e) => {
+    const input = e.target.closest('[data-group-name]');
+    if (!input) return;
+    const id = input.dataset.groupName;
+    const name = input.value.trim();
+    if (!name) return;
+    try {
+      await api(`/groups/${id}`, { method: 'PATCH', body: { name } });
+      const g = state.groups.find((x) => x.id === id);
+      if (g) g.name = name;
+      renderHead();
+    } catch (err) {
+      if (err.message !== 'unauthorized') toast(err.message, true);
+    }
+  });
+
+  // 排序
+  $('#sorts').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-sort]');
+    if (!b) return;
+    state.sort = b.dataset.sort;
+    renderSorts();
+    renderGrid();
+  });
+
+  // 视图
+  $('#views').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-view]');
+    if (!b) return;
+    state.view = b.dataset.view;
+    localStorage.setItem('notes.view', state.view);
+    renderViews();
+    renderGrid();
+  });
+
+  // 卡片点击 → 打开详情页
+  $('#grid').addEventListener('click', (e) => {
+    const card = e.target.closest('[data-note]');
+    if (!card) return;
+    openNote(card.dataset.note);
+  });
+
+  // 搜索
+  let searchTimer = null;
+  $('#search').addEventListener('input', (e) => {
+    state.q = e.target.value;
+    if (state.route !== 'list') {
+      state.route = 'list';
+      state.currentId = null;
+      state.draft = null;
+      renderRoute();
+    }
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(renderGrid, 120);
+  });
+
+  // 设置页
+  $('#settingsBtn').addEventListener('click', openSettings);
+  $('#settingsBack').addEventListener('click', closeSettings);
+  $('#saveSettings').addEventListener('click', saveSettings);
+  $('#settingsLogout').addEventListener('click', () => $('#logoutBtn').click());
+  $('#copyMcp').addEventListener('click', copyMcpUrl);
+  $('#rotateMcp').addEventListener('click', rotateMcpKey);
+  $('#settingsView').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
+      e.preventDefault();
+      saveSettings();
+    }
+  });
+
+  // 新建（直接进入编辑页）
+  $('#newNoteBtn').addEventListener('click', () => newNote());
+  $('#editNavBtn').addEventListener('click', () => {
+    state.editNav = !state.editNav;
+    renderNav();
+    renderHead();
+  });
+
+  // 详情 / 编辑页内的所有操作
+  $('#detailView').addEventListener('click', async (e) => {
+    const chip = e.target.closest('[data-pick]');
+    if (chip) {
+      if (!state.draft) return;
+      if (chip.dataset.pick === '__new') {
+        const name = prompt('新标签名称');
+        if (!name || !name.trim()) return;
+        try {
+          const { tag } = await api('/tags', {
+            method: 'POST',
+            body: { name: name.trim(), hue: Math.floor(Math.random() * 360) },
+          });
+          state.tags.push(tag);
+          state.draft.tags.push(tag.id);
+          renderTagPicker();
+          renderNav();
+        } catch (err) {
+          if (err.message !== 'unauthorized') toast(err.message, true);
+        }
+        return;
+      }
+      const id = chip.dataset.pick;
+      const idx = state.draft.tags.indexOf(id);
+      if (idx >= 0) state.draft.tags.splice(idx, 1);
+      else state.draft.tags.push(id);
+      renderTagPicker();
+      return;
+    }
+
+    const btn = e.target.closest('[data-act]');
+    if (!btn) return;
+    const act = btn.dataset.act;
+    if (act === 'back') goList();
+    else if (act === 'edit') startEdit();
+    else if (act === 'cancel') cancelEdit();
+    else if (act === 'save') saveNote();
+    else if (act === 'delete') deleteNote();
+    else if (act === 'tab') switchTab(btn.dataset.tab);
+    else if (act === 'pin') {
+      if (!state.draft) return;
+      state.draft.pinned = state.draft.pinned ? 0 : 1;
+      btn.classList.toggle('is-on', !!state.draft.pinned);
+    }
+  });
+
+  // 快捷键
+  document.addEventListener('keydown', (e) => {
+    const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+      if (state.route === 'edit') {
+        e.preventDefault();
+        saveNote();
+      }
+      return;
+    }
+    if (e.key === 'Escape') {
+      if (state.route === 'settings') {
+        closeSettings();
+        return;
+      }
+      if (state.route === 'edit') cancelEdit();
+      else if (state.route === 'detail') goList();
+      return;
+    }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      $('#search').focus();
+      return;
+    }
+    if (e.key === '/' && !typing && $('#loginView').hidden) {
+      e.preventDefault();
+      $('#search').focus();
+    }
+  });
+}
+
+/* --------------------------------- 启动 ---------------------------------- */
+async function boot() {
+  bindEvents();
+  try {
+    const me = await api('/me');
+    state.user = me.username || 'admin';
+    updateUserChrome();
+    await loadData();
+    showApp();
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      showLogin();
+      $('#loginErr').textContent = e.message === 'Failed to fetch' ? '无法连接服务，请检查部署' : '';
+    }
+  }
+}
+
+boot();

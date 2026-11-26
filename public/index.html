@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="robots" content="noindex, nofollow" />
+  <title>笔记库 · 私人空间</title>
+  <link rel="stylesheet" href="/styles.css" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2316181d'/%3E%3Cpath d='M9 10h14M9 16h14M9 22h9' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+</head>
+<body>
+
+  <!-- 登录 -->
+  <div class="login-wrap" id="loginView" hidden>
+    <form class="login-card" id="loginForm" autocomplete="off">
+      <div class="login-logo">笔</div>
+      <h1>私人笔记库</h1>
+      <p class="login-sub">这个空间只对持有账号的人开放。</p>
+      <input type="text" id="loginUser" placeholder="账号" autocomplete="username" value="admin" />
+      <input type="password" id="loginPassword" placeholder="密码" autocomplete="current-password" />
+      <button type="submit" class="btn-dark btn-block" id="loginBtn">进入</button>
+      <p class="login-err" id="loginErr"></p>
+    </form>
+  </div>
+
+  <!-- 主体 -->
+  <div class="shell" id="appView" hidden>
+    <aside class="sidebar">
+      <div class="workspace">
+        <div class="ws-avatar">笔</div>
+        <div class="ws-meta">
+          <strong>笔记库</strong>
+          <span>私人空间</span>
+        </div>
+      </div>
+
+      <div class="side-scroll" id="navBody"></div>
+
+      <div class="side-actions">
+        <button class="btn-dark btn-block" id="editNavBtn">编辑导航</button>
+        <button class="btn-ghost btn-block" id="settingsBtn">设置</button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="topbar">
+        <div class="crumbs">
+          <span>笔记库</span>
+          <em>›</em>
+          <strong id="crumb">全部笔记</strong>
+        </div>
+
+        <label class="search">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" /><path d="M13.5 13.5 17 17" /></svg>
+          <input id="search" type="search" placeholder="搜索笔记…" />
+          <kbd>⌘K</kbd>
+        </label>
+
+        <div class="top-actions">
+          <button class="icon-btn" id="logoutBtn" title="退出登录">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.5 6.5a8 8 0 1 0 11 0"/></svg>
+          </button>
+          <div class="avatar">N</div>
+        </div>
+      </header>
+
+      <div class="content" id="content">
+        <div id="listView">
+        <div class="page-head">
+          <div>
+            <h1 id="pageTitle">全部笔记</h1>
+            <p class="page-sub" id="pageSub"></p>
+          </div>
+          <button class="btn-dark" id="newNoteBtn">＋ 新建笔记</button>
+        </div>
+
+        <div class="tabs-row">
+          <div class="tabs" id="sorts"></div>
+          <div class="row-right">
+            <span class="result-count" id="resultCount">0 个笔记</span>
+            <div class="views" id="views">
+              <button data-view="triple" title="三平铺">
+                <svg viewBox="0 0 20 20"><rect x="2" y="3" width="4" height="14" rx="1.2" /><rect x="8" y="3" width="4" height="14" rx="1.2" /><rect x="14" y="3" width="4" height="14" rx="1.2" /></svg>
+              </button>
+              <button data-view="grid" title="网格">
+                <svg viewBox="0 0 20 20"><rect x="2" y="3" width="7" height="14" rx="1.5" /><rect x="11" y="3" width="7" height="14" rx="1.5" /></svg>
+              </button>
+              <button data-view="list" title="列表">
+                <svg viewBox="0 0 20 20"><rect x="2" y="4" width="16" height="4" rx="1.5" /><rect x="2" y="12" width="16" height="4" rx="1.5" /></svg>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <section class="grid" id="grid"></section>
+        </div>
+
+        <div id="detailView" hidden></div>
+
+        <!-- 设置（整页） -->
+        <div id="settingsView" hidden>
+          <div class="settings">
+            <div class="detail-top">
+              <button class="back-btn" id="settingsBack" title="返回列表">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="m14 6-6 6 6 6"/></svg>
+              </button>
+            </div>
+
+            <div class="settings-head">
+              <h1>设置</h1>
+              <p>账号、安全与数据。后续更多配置会继续加在这一页。</p>
+            </div>
+
+            <section class="settings-section">
+              <div class="section-head">
+                <h2>账号与安全</h2>
+                <p>修改登录账号或密码前，需要先验证当前密码；保存后立即生效。</p>
+              </div>
+
+              <div class="notice" id="pwdWarn" hidden>
+                当前仍是初始密码 <b>admin123</b>，任何人都能猜到，建议立刻换成自己的密码。
+              </div>
+
+              <div class="row">
+                <div class="row-label">登录账号<span>用于登录这个空间</span></div>
+                <div class="row-control"><input id="setUser" type="text" autocomplete="username" maxlength="40" /></div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">当前密码<span>验证身份</span></div>
+                <div class="row-control"><input id="setCurrent" type="password" autocomplete="current-password" placeholder="输入当前密码" /></div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">新密码<span>至少 8 位，留空则不修改</span></div>
+                <div class="row-control"><input id="setNew" type="password" autocomplete="new-password" placeholder="新的密码" /></div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">确认新密码<span>再输入一次</span></div>
+                <div class="row-control"><input id="setConfirm" type="password" autocomplete="new-password" placeholder="重复新密码" /></div>
+              </div>
+
+              <div class="section-foot">
+                <p class="form-err" id="setErr"></p>
+                <button class="btn-dark" id="saveSettings">保存更改</button>
+              </div>
+            </section>
+
+            <section class="settings-section">
+              <div class="section-head">
+                <h2>会话</h2>
+                <p>当前设备的登录状态。</p>
+              </div>
+
+              <div class="row">
+                <div class="row-label">当前账号</div>
+                <div class="row-control"><span class="row-value" id="setSessionUser">—</span></div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">会话有效期<span>登录 Cookie 的有效时长</span></div>
+                <div class="row-control"><span class="row-value">30 天</span></div>
+              </div>
+
+              <div class="section-foot">
+                <p class="form-err"></p>
+                <button class="btn-ghost danger" id="settingsLogout">退出登录</button>
+              </div>
+            </section>
+
+            <section class="settings-section">
+              <div class="section-head">
+                <h2>MCP 服务</h2>
+                <p>把这个地址填进支持 MCP 的客户端（Cherry Studio、Claude、Cursor 等），agent 就能把整理好的内容直接写成笔记。</p>
+              </div>
+
+              <div class="row row-stack">
+                <div class="row-label">服务地址<span>URL 参数认证，已包含访问密钥</span></div>
+                <div class="copy-field">
+                  <input id="mcpUrl" readonly value="加载中…" />
+                  <button class="btn-dark sm" id="copyMcp">复制</button>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">可用工具<span>create_note · search_notes · get_note · update_note · list_categories</span></div>
+                <div class="row-control right"><button class="btn-ghost sm" id="rotateMcp">重新生成密钥</button></div>
+              </div>
+
+              <div class="section-foot">
+                <p class="form-err" id="mcpMsg"></p>
+                <span class="hint-text">示例：帮我把这个 GitHub 仓库整理成笔记</span>
+              </div>
+            </section>
+          </div>
+        </div>
+      </div>
+    </main>
+  </div>
+
+  <div class="toast" id="toast" hidden></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

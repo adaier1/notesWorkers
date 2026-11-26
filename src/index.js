@@ -1,0 +1,1053 @@
+/**
+ * 私人笔记库 · Cloudflare Worker
+ * 前端静态资源走 env.ASSETS，接口统一在 /api/* 下。
+ * 环境变量：SESSION_SECRET（会话签名密钥）
+ * 初始账号：admin / admin123（首次登录自动写入 D1，登录后可在「设置」修改）
+ */
+const enc = new TextEncoder();
+const COOKIE_NAME = 'ns_session';
+const SESSION_TTL = 60 * 60 * 24 * 30; // 30 天
+
+// 首次启动写入的初始凭据，登录后可在「设置」里改
+const DEFAULT_USERNAME = 'admin';
+const DEFAULT_PASSWORD = 'admin123';
+
+const KINDS = ['doc', 'code', 'idea', 'todo', 'clip'];
+const STATUSES = ['active', 'draft', 'archived'];
+
+export default {
+  async fetch(request, env) {
+    const url = new URL(request.url);
+    if (url.pathname === '/mcp') return handleMcp(request, env, url);
+
+    if (url.pathname === '/api' || url.pathname.startsWith('/api/')) {
+      try {
+        return await handleApi(request, env, url);
+      } catch (err) {
+        console.error('[api]', err && err.stack ? err.stack : err);
+        return json({ error: 'internal_error', message: String((err && err.message) || err) }, 500);
+      }
+    }
+    // 非接口请求交给静态资源（未命中返回 public 内文件）
+    return env.ASSETS.fetch(request);
+  },
+};
+
+/* ---------------------------------- 工具 ---------------------------------- */
+
+function json(data, status = 200, headers = {}) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      ...headers,
+    },
+  });
+}
+
+function b64url(bytes) {
+  let s = '';
+  for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function timingEqual(a, b) {
+  if (typeof a !== 'string' || typeof b !== 'string' || a.length !== b.length) return false;
+  let out = 0;
+  for (let i = 0; i < a.length; i++) out |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return out === 0;
+}
+
+async function hmacB64(secret, payload) {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign'],
+  );
+  const mac = await crypto.subtle.sign('HMAC', key, enc.encode(payload));
+  return b64url(new Uint8Array(mac));
+}
+
+function parseCookies(header) {
+  const out = {};
+  (header || '').split(';').forEach((pair) => {
+    const idx = pair.indexOf('=');
+    if (idx < 0) return;
+    out[pair.slice(0, idx).trim()] = decodeURIComponent(pair.slice(idx + 1).trim());
+  });
+  return out;
+}
+
+async function verifySession(request, env) {
+  const raw = parseCookies(request.headers.get('cookie'))[COOKIE_NAME];
+  if (!raw) return null;
+  const dot = raw.lastIndexOf('.');
+  if (dot < 1) return null;
+  const payload = raw.slice(0, dot);
+  const sig = raw.slice(dot + 1);
+  const secret = env.SESSION_SECRET || 'insecure-dev-secret';
+  const expected = await hmacB64(secret, payload);
+  if (!timingEqual(sig, expected)) return null;
+  try {
+    const data = JSON.parse(atob(payload.replace(/-/g, '+').replace(/_/g, '/')));
+    if (!data.exp || Date.now() > data.exp) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+async function createSessionCookie(env, url, username = 'admin') {
+  const secret = env.SESSION_SECRET || 'insecure-dev-secret';
+  const payload = btoa(
+    JSON.stringify({ uid: 'owner', u: username, exp: Date.now() + SESSION_TTL * 1000 }),
+  )
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  const sig = await hmacB64(secret, payload);
+  const secure = url.protocol === 'https:' ? '; Secure' : '';
+  return `${COOKIE_NAME}=${payload}.${sig}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${SESSION_TTL}${secure}`;
+}
+
+/* ------------------------------- 凭据哈希 -------------------------------- */
+const PBKDF2_ITERATIONS = 25000;
+
+function bytesToHex(bytes) {
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function hexToBytes(hex) {
+  const out = new Uint8Array(hex.length / 2);
+  for (let i = 0; i < out.length; i++) out[i] = parseInt(hex.substr(i * 2, 2), 16);
+  return out;
+}
+
+function randomSalt() {
+  return bytesToHex(crypto.getRandomValues(new Uint8Array(16)));
+}
+
+async function hashPassword(password, saltHex, iterations = PBKDF2_ITERATIONS) {
+  const key = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveBits']);
+  const bits = await crypto.subtle.deriveBits(
+    { name: 'PBKDF2', salt: hexToBytes(saltHex), iterations, hash: 'SHA-256' },
+    key,
+    256,
+  );
+  return bytesToHex(new Uint8Array(bits));
+}
+
+async function getAuth(env) {
+  return env.DB.prepare('SELECT * FROM auth WHERE id = 1').first();
+}
+
+async function writeAuth(env, username, password) {
+  const salt = randomSalt();
+  const hash = await hashPassword(password, salt);
+  await env.DB.prepare(
+    `INSERT INTO auth (id, username, salt, hash, iterations, updated_at)
+     VALUES (1, ?, ?, ?, ?, ?)
+     ON CONFLICT(id) DO UPDATE SET
+       username = excluded.username, salt = excluded.salt, hash = excluded.hash,
+       iterations = excluded.iterations, updated_at = excluded.updated_at`,
+  )
+    .bind(username, salt, hash, PBKDF2_ITERATIONS, nowISO())
+    .run();
+}
+
+async function ensureAuth(env) {
+  const existing = await getAuth(env);
+  if (existing) return existing;
+  await writeAuth(env, DEFAULT_USERNAME, DEFAULT_PASSWORD);
+  return getAuth(env);
+}
+
+async function verifyPassword(password, auth) {
+  const hash = await hashPassword(password, auth.salt, Number(auth.iterations) || PBKDF2_ITERATIONS);
+  return timingEqual(hash, auth.hash);
+}
+
+/* -------------------------------- 文本处理 -------------------------------- */
+
+function stripMd(src) {
+  return String(src || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+    .replace(/[#>*`_~]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function makeExcerpt(content) {
+  return stripMd(content).slice(0, 180);
+}
+
+function countWords(content) {
+  const text = String(content || '');
+  const cjk = (text.match(/[\u3400-\u9fff\u3040-\u30ff]/g) || []).length;
+  const words = (text.replace(/[\u3400-\u9fff\u3040-\u30ff]/g, ' ').match(/[A-Za-z0-9_]+/g) || []).length;
+  return cjk + words;
+}
+
+function nowISO() {
+  return new Date().toISOString();
+}
+
+function safeKind(v) {
+  return KINDS.includes(v) ? v : 'doc';
+}
+
+function safeStatus(v) {
+  return STATUSES.includes(v) ? v : 'active';
+}
+
+function parseTags(v) {
+  if (Array.isArray(v)) return v.map(String).slice(0, 24);
+  if (typeof v === 'string') {
+    try {
+      const arr = JSON.parse(v);
+      return Array.isArray(arr) ? arr.map(String).slice(0, 24) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+/* --------------------------------- 路由 ---------------------------------- */
+
+async function handleApi(request, env, url) {
+  const method = request.method.toUpperCase();
+  const parts = url.pathname.replace(/^\/api\/?/, '').split('/').filter(Boolean);
+  const [resource, id, action] = parts;
+
+  if (resource === 'health') return json({ ok: true });
+  if (resource === 'login' && method === 'POST') return handleLogin(request, env, url);
+  if (resource === 'logout' && method === 'POST') {
+    return json({ ok: true }, 200, {
+      'set-cookie': `${COOKIE_NAME}=; Path=/; HttpOnly; SameSite=Lax; Max-Age=0`,
+    });
+  }
+
+  const session = await verifySession(request, env);
+  if (!session) return json({ error: 'unauthorized' }, 401);
+
+  if (resource === 'me' && method === 'GET') return json({ ok: true, username: session.u || 'admin' });
+  if (resource === 'settings') {
+    if (method === 'GET' && !id) return getSettings(env, session, url);
+    if (method === 'POST' && !id) return updateSettings(request, env, session, url);
+    if (method === 'POST' && id === 'mcp-key') return rotateMcpKey(env, url);
+  }
+  if (resource === 'bootstrap' && method === 'GET') return handleBootstrap(env);
+
+  if (resource === 'notes') {
+    if (method === 'GET' && !id) return listNotes(env);
+    if (method === 'POST' && !id) return saveNote(request, env, null);
+    if (method === 'GET' && id) return getNote(env, id);
+    if (method === 'PATCH' && id) return saveNote(request, env, id);
+    if (method === 'DELETE' && id) {
+      await env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(id).run();
+      return json({ ok: true });
+    }
+  }
+
+  if (resource === 'categories') {
+    if (method === 'POST' && !id) return createCategory(request, env);
+    if (method === 'PATCH' && id) return updateCategory(request, env, id);
+    if (method === 'DELETE' && id) return deleteCategory(env, id);
+  }
+
+  if (resource === 'groups') {
+    if (method === 'POST' && !id) return createGroup(request, env);
+    if (method === 'PATCH' && id) return updateGroup(request, env, id);
+    if (method === 'DELETE' && id) return deleteGroup(env, id);
+  }
+
+  if (resource === 'tags') {
+    if (method === 'POST' && !id) return createTag(request, env);
+    if (method === 'PATCH' && id) return updateTag(request, env, id);
+    if (method === 'DELETE' && id) return deleteTag(env, id);
+  }
+
+  if (resource === 'nav' && id === 'reorder' && method === 'POST') return reorderNav(request, env);
+  if (resource === 'nav' && id === 'reset' && method === 'POST') return resetNav(env);
+
+  return json({ error: 'not_found' }, 404);
+}
+
+async function handleLogin(request, env, url) {
+  const ip = request.headers.get('cf-connecting-ip') || 'local';
+  if (isBlocked(ip)) return json({ error: 'too_many_attempts', message: '尝试次数过多，请稍后再试' }, 429);
+
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+
+  const username = String(body.username || '').trim();
+  const password = String(body.password || '');
+  if (!username || !password) {
+    return json({ error: 'missing_fields', message: '请填写账号和密码' }, 400);
+  }
+
+  // 库里还没有凭据时，先落一份初始账号（admin / admin123）
+  const auth = await ensureAuth(env);
+  const ok = username === auth.username && (await verifyPassword(password, auth));
+
+  if (!ok) {
+    recordFailure(ip);
+    await new Promise((r) => setTimeout(r, 300));
+    return json({ error: 'bad_credentials', message: '账号或密码不正确' }, 401);
+  }
+
+  clearFailures(ip);
+  return json({ ok: true, username: auth.username }, 200, {
+    'set-cookie': await createSessionCookie(env, url, auth.username),
+  });
+}
+
+async function updateSettings(request, env, session, url) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+
+  const username = String(body.username || '').trim().slice(0, 40);
+  const current = String(body.current_password || '');
+  const nextPw = body.new_password ? String(body.new_password) : '';
+
+  if (!username) return json({ error: 'invalid_username', message: '账号不能为空' }, 400);
+  if (nextPw && nextPw.length < 8) {
+    return json({ error: 'weak_password', message: '新密码至少 8 位' }, 400);
+  }
+
+  const auth = await ensureAuth(env);
+  const okCurrent = !!current && (await verifyPassword(current, auth));
+  if (!okCurrent) {
+    await new Promise((r) => setTimeout(r, 200));
+    return json({ error: 'bad_password', message: '当前密码不正确' }, 403);
+  }
+
+  if (nextPw) {
+    await writeAuth(env, username, nextPw);
+  } else {
+    await env.DB.prepare('UPDATE auth SET username = ?, updated_at = ? WHERE id = 1')
+      .bind(username, nowISO())
+      .run();
+  }
+
+  return json({ ok: true, username }, 200, {
+    'set-cookie': await createSessionCookie(env, url, username),
+  });
+}
+
+/* 轻量失败限流（单 isolate 内存，够挡住脚本爆破） */
+const failures = new Map();
+const MAX_FAILURES = 10;
+const BLOCK_MS = 10 * 60 * 1000;
+
+function isBlocked(ip) {
+  const rec = failures.get(ip);
+  if (!rec) return false;
+  if (Date.now() > rec.until) {
+    failures.delete(ip);
+    return false;
+  }
+  return rec.count >= MAX_FAILURES;
+}
+
+function recordFailure(ip) {
+  const now = Date.now();
+  const rec = failures.get(ip);
+  if (!rec || now > rec.until) {
+    failures.set(ip, { count: 1, until: now + BLOCK_MS });
+  } else {
+    rec.count += 1;
+    rec.until = now + BLOCK_MS;
+  }
+}
+
+function clearFailures(ip) {
+  failures.delete(ip);
+}
+
+async function handleBootstrap(env) {
+  await ensureSeed(env);
+  const [groups, categories, tags, notes] = await env.DB.batch([
+    env.DB.prepare('SELECT * FROM nav_groups ORDER BY sort ASC, created_at ASC'),
+    env.DB.prepare('SELECT * FROM categories ORDER BY sort ASC, created_at ASC'),
+    env.DB.prepare('SELECT * FROM tags ORDER BY sort ASC, created_at ASC'),
+    env.DB.prepare(
+      `SELECT id, title, content, excerpt, category_id, tags, kind, status, pinned,
+              word_count, created_at, updated_at
+         FROM notes ORDER BY updated_at DESC`,
+    ),
+  ]);
+  return json({
+    groups: groups.results || [],
+    categories: categories.results || [],
+    tags: tags.results || [],
+    notes: (notes.results || []).map((n) => ({ ...n, tags: parseTags(n.tags) })),
+  });
+}
+
+async function listNotes(env) {
+  const { results } = await env.DB.prepare(
+    `SELECT id, title, content, excerpt, category_id, tags, kind, status, pinned,
+            word_count, created_at, updated_at
+       FROM notes ORDER BY updated_at DESC`,
+  ).all();
+  return json({ notes: (results || []).map((n) => ({ ...n, tags: parseTags(n.tags) })) });
+}
+
+async function getNote(env, id) {
+  const row = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
+  if (!row) return json({ error: 'not_found' }, 404);
+  return json({ note: { ...row, tags: parseTags(row.tags) } });
+}
+
+async function insertNote(env, { title, content, category_id = null, tags = [], kind, status, pinned }) {
+  const id = crypto.randomUUID();
+  const ts = nowISO();
+  const text = String(content || '');
+  await env.DB.prepare(
+    `INSERT INTO notes (id, title, content, excerpt, category_id, tags, kind, status, pinned, word_count, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(
+      id,
+      String(title || '无标题笔记').slice(0, 200),
+      text,
+      makeExcerpt(text),
+      category_id,
+      JSON.stringify(tags),
+      safeKind(kind),
+      safeStatus(status),
+      pinned ? 1 : 0,
+      countWords(text),
+      ts,
+      ts,
+    )
+    .run();
+  return env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
+}
+
+async function saveNote(request, env, id) {
+  let body = {};
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+  const ts = nowISO();
+
+  if (!id) {
+    const row = await insertNote(env, {
+      title: body.title,
+      content: body.content,
+      category_id: body.category_id || null,
+      tags: parseTags(body.tags),
+      kind: body.kind,
+      status: body.status,
+      pinned: body.pinned,
+    });
+    return json({ note: { ...row, tags: parseTags(row.tags) } }, 201);
+  }
+
+  const current = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
+  if (!current) return json({ error: 'not_found' }, 404);
+
+  const content = body.content === undefined ? current.content : String(body.content);
+  const next = {
+    title: body.title === undefined ? current.title : String(body.title || '无标题笔记').slice(0, 200),
+    content,
+    excerpt: makeExcerpt(content),
+    category_id: body.category_id === undefined ? current.category_id : body.category_id || null,
+    tags: JSON.stringify(body.tags === undefined ? parseTags(current.tags) : parseTags(body.tags)),
+    kind: body.kind === undefined ? current.kind : safeKind(body.kind),
+    status: body.status === undefined ? current.status : safeStatus(body.status),
+    pinned: body.pinned === undefined ? current.pinned : body.pinned ? 1 : 0,
+    word_count: countWords(content),
+    updated_at: ts,
+  };
+
+  await env.DB.prepare(
+    `UPDATE notes SET title = ?, content = ?, excerpt = ?, category_id = ?, tags = ?,
+            kind = ?, status = ?, pinned = ?, word_count = ?, updated_at = ?
+       WHERE id = ?`,
+  )
+    .bind(
+      next.title,
+      next.content,
+      next.excerpt,
+      next.category_id,
+      next.tags,
+      next.kind,
+      next.status,
+      next.pinned,
+      next.word_count,
+      next.updated_at,
+      id,
+    )
+    .run();
+
+  const row = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
+  return json({ note: { ...row, tags: parseTags(row.tags) } });
+}
+
+/* ------------------------------ 导航自定义 ------------------------------- */
+
+async function createCategory(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const name = String(body.name || '').trim() || '新分类';
+  const groupId = String(body.group_id || '');
+  if (!groupId) return json({ error: 'group_required' }, 400);
+  const cat = await env.DB.prepare('SELECT COALESCE(MAX(sort), -1) AS m FROM categories WHERE group_id = ?')
+    .bind(groupId)
+    .first();
+  const id = crypto.randomUUID();
+  await env.DB.prepare(
+    'INSERT INTO categories (id, group_id, name, icon, sort, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+  )
+    .bind(id, groupId, name, String(body.icon || 'folder'), (cat?.m ?? -1) + 1, nowISO())
+    .run();
+  const row = await env.DB.prepare('SELECT * FROM categories WHERE id = ?').bind(id).first();
+  return json({ category: row }, 201);
+}
+
+async function updateCategory(request, env, id) {
+  const body = await request.json().catch(() => ({}));
+  const current = await env.DB.prepare('SELECT * FROM categories WHERE id = ?').bind(id).first();
+  if (!current) return json({ error: 'not_found' }, 404);
+  await env.DB.prepare('UPDATE categories SET name = ?, icon = ? WHERE id = ?')
+    .bind(
+      body.name !== undefined ? String(body.name).trim() || current.name : current.name,
+      body.icon !== undefined ? String(body.icon) : current.icon,
+      id,
+    )
+    .run();
+  const row = await env.DB.prepare('SELECT * FROM categories WHERE id = ?').bind(id).first();
+  return json({ category: row });
+}
+
+async function deleteCategory(env, id) {
+  await env.DB.batch([
+    env.DB.prepare('UPDATE notes SET category_id = NULL WHERE category_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(id),
+  ]);
+  return json({ ok: true });
+}
+
+async function createGroup(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const name = String(body.name || '').trim() || '新分组';
+  const kind = body.kind === 'tag' ? 'tag' : 'category';
+  const max = await env.DB.prepare('SELECT COALESCE(MAX(sort), -1) AS m FROM nav_groups').first();
+  const id = crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO nav_groups (id, name, kind, sort, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, name, kind, (max?.m ?? -1) + 1, nowISO())
+    .run();
+  const row = await env.DB.prepare('SELECT * FROM nav_groups WHERE id = ?').bind(id).first();
+  return json({ group: row }, 201);
+}
+
+async function updateGroup(request, env, id) {
+  const body = await request.json().catch(() => ({}));
+  const current = await env.DB.prepare('SELECT * FROM nav_groups WHERE id = ?').bind(id).first();
+  if (!current) return json({ error: 'not_found' }, 404);
+  await env.DB.prepare('UPDATE nav_groups SET name = ? WHERE id = ?')
+    .bind(body.name !== undefined ? String(body.name).trim() || current.name : current.name, id)
+    .run();
+  return json({ ok: true });
+}
+
+async function deleteGroup(env, id) {
+  const cats = await env.DB.prepare('SELECT id FROM categories WHERE group_id = ?').bind(id).all();
+  const stmts = [
+    env.DB.prepare('UPDATE notes SET category_id = NULL WHERE category_id IN (SELECT id FROM categories WHERE group_id = ?)').bind(id),
+    env.DB.prepare('DELETE FROM categories WHERE group_id = ?').bind(id),
+    env.DB.prepare('DELETE FROM nav_groups WHERE id = ?').bind(id),
+  ];
+  await env.DB.batch(stmts);
+  return json({ ok: true, removed_categories: (cats.results || []).length });
+}
+
+async function createTag(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const name = String(body.name || '').trim().replace(/^#/, '') || '新标签';
+  const max = await env.DB.prepare('SELECT COALESCE(MAX(sort), -1) AS m FROM tags').first();
+  const id = crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO tags (id, name, hue, sort, created_at) VALUES (?, ?, ?, ?, ?)')
+    .bind(id, name, Number(body.hue ?? 210) % 360, (max?.m ?? -1) + 1, nowISO())
+    .run();
+  const row = await env.DB.prepare('SELECT * FROM tags WHERE id = ?').bind(id).first();
+  return json({ tag: row }, 201);
+}
+
+async function updateTag(request, env, id) {
+  const body = await request.json().catch(() => ({}));
+  const current = await env.DB.prepare('SELECT * FROM tags WHERE id = ?').bind(id).first();
+  if (!current) return json({ error: 'not_found' }, 404);
+  await env.DB.prepare('UPDATE tags SET name = ?, hue = ? WHERE id = ?')
+    .bind(
+      body.name !== undefined ? String(body.name).trim().replace(/^#/, '') || current.name : current.name,
+      body.hue !== undefined ? Number(body.hue) % 360 : current.hue,
+      id,
+    )
+    .run();
+  return json({ ok: true });
+}
+
+async function deleteTag(env, id) {
+  const { results } = await env.DB.prepare('SELECT id, tags FROM notes WHERE tags LIKE ?')
+    .bind(`%"${id}"%`)
+    .all();
+  const stmts = (results || []).map((row) => {
+    const kept = parseTags(row.tags).filter((t) => t !== id);
+    return env.DB.prepare('UPDATE notes SET tags = ? WHERE id = ?').bind(JSON.stringify(kept), row.id);
+  });
+  stmts.push(env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(id));
+  await env.DB.batch(stmts);
+  return json({ ok: true });
+}
+
+async function reorderNav(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const map = {
+    categories: 'categories',
+    tags: 'tags',
+    groups: 'nav_groups',
+  };
+  const table = map[body.type];
+  if (!table || !Array.isArray(body.ids)) return json({ error: 'bad_request' }, 400);
+  const stmts = body.ids.slice(0, 500).map((id, index) =>
+    env.DB.prepare(`UPDATE ${table} SET sort = ? WHERE id = ?`).bind(index, String(id)),
+  );
+  if (stmts.length) await env.DB.batch(stmts);
+  return json({ ok: true });
+}
+
+async function resetNav(env) {
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM categories'),
+    env.DB.prepare('DELETE FROM nav_groups'),
+  ]);
+  await ensureSeed(env, true);
+  return json({ ok: true });
+}
+
+/* ------------------------------ 首次初始化 ------------------------------- */
+/* 只建两个空分组骨架，不塞任何分类 / 标签 / 示例笔记 */
+async function ensureSeed(env, force = false) {
+  const row = await env.DB.prepare('SELECT COUNT(*) AS c FROM nav_groups').first();
+  if (!force && row && Number(row.c) > 0) return;
+
+  const ts = nowISO();
+  await env.DB.batch([
+    env.DB.prepare('INSERT INTO nav_groups (id, name, kind, sort, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind('g-notes', '笔记', 'category', 0, ts),
+    env.DB.prepare('INSERT INTO nav_groups (id, name, kind, sort, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind('g-tags', '标签', 'tag', 1, ts),
+  ]);
+}
+
+/* ------------------------------- 键值配置 -------------------------------- */
+async function getSetting(env, key) {
+  const row = await env.DB.prepare('SELECT value FROM app_settings WHERE key = ?').bind(key).first();
+  return row ? row.value : null;
+}
+
+async function setSetting(env, key, value) {
+  await env.DB.prepare(
+    `INSERT INTO app_settings (key, value, updated_at) VALUES (?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated_at = excluded.updated_at`,
+  )
+    .bind(key, value, nowISO())
+    .run();
+}
+
+async function ensureMcpKey(env) {
+  let key = await getSetting(env, 'mcp_key');
+  if (!key) {
+    key = b64url(crypto.getRandomValues(new Uint8Array(24)));
+    await setSetting(env, 'mcp_key', key);
+  }
+  return key;
+}
+
+function mcpUrlOf(url, key) {
+  return `${url.origin}/mcp?key=${key}`;
+}
+
+async function getSettings(env, session, url) {
+  const auth = await ensureAuth(env);
+  const key = await ensureMcpKey(env);
+  return json({
+    username: auth.username,
+    default_password: await verifyPassword(DEFAULT_PASSWORD, auth),
+    mcp_url: mcpUrlOf(url, key),
+    mcp_key: key,
+  });
+}
+
+async function rotateMcpKey(env, url) {
+  const key = b64url(crypto.getRandomValues(new Uint8Array(24)));
+  await setSetting(env, 'mcp_key', key);
+  return json({ ok: true, mcp_url: mcpUrlOf(url, key), mcp_key: key });
+}
+
+/* --------------------------------- MCP ----------------------------------- */
+const MCP_PROTOCOL = '2025-06-18';
+
+const MCP_TOOLS = [
+  {
+    name: 'create_note',
+    title: '创建笔记',
+    description:
+      '把整理好的内容写成一篇笔记。典型用法：用户分享一个链接（GitHub 仓库、文章、文档）或一段文字时，先用你自己的抓取能力读取原内容，整理成 Markdown（如「简介 / 特色 / 用法」小节），再调用本工具落库。category 传分类名，不存在会自动创建；tags 传标签名数组，也会自动创建。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        title: { type: 'string', description: '笔记标题，例如仓库名或文章标题' },
+        content: { type: 'string', description: 'Markdown 正文' },
+        category: { type: 'string', description: '分类名，如「开源项目」「阅读摘录」' },
+        tags: { type: 'array', items: { type: 'string' }, description: '标签名数组，如 ["GitHub","工具"]' },
+        kind: {
+          type: 'string',
+          enum: ['doc', 'code', 'idea', 'todo', 'clip'],
+          description: '类型：doc 文档 / code 代码 / idea 灵感 / todo 待办 / clip 摘录，默认 doc',
+        },
+        status: { type: 'string', enum: ['active', 'draft', 'archived'], description: '状态，默认 active' },
+        pinned: { type: 'boolean', description: '是否置顶' },
+        source_url: { type: 'string', description: '来源链接，会追加到正文末尾' },
+      },
+      required: ['title', 'content'],
+    },
+  },
+  {
+    name: 'search_notes',
+    title: '搜索笔记',
+    description: '按关键词（标题 + 正文）或分类名查找笔记，返回 id、标题和摘要。用于判断某条内容是否已经记录过。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        query: { type: 'string', description: '关键词' },
+        category: { type: 'string', description: '限定分类名' },
+        limit: { type: 'number', description: '返回条数，默认 10，最大 50' },
+      },
+    },
+  },
+  {
+    name: 'get_note',
+    title: '读取笔记',
+    description: '按 id 读取一篇笔记的完整正文。',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: '笔记 id' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'update_note',
+    title: '更新笔记',
+    description: '修改已有笔记的标题、正文、分类、标签或状态。只传需要改的字段。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '笔记 id' },
+        title: { type: 'string' },
+        content: { type: 'string', description: '完整的新正文（Markdown）' },
+        category: { type: 'string', description: '分类名' },
+        tags: { type: 'array', items: { type: 'string' }, description: '标签名数组（会整体替换）' },
+        kind: { type: 'string', enum: ['doc', 'code', 'idea', 'todo', 'clip'] },
+        status: { type: 'string', enum: ['active', 'draft', 'archived'] },
+        pinned: { type: 'boolean' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'list_categories',
+    title: '列出分类与标签',
+    description: '返回现有分类和标签及各自笔记数量，写入前可先看有哪些分类可用。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+];
+
+const MCP_TOOL_MAP = Object.fromEntries(MCP_TOOLS.map((t) => [t.name, t]));
+
+function rpcResult(id, result) {
+  return { jsonrpc: '2.0', id, result };
+}
+
+function rpcError(id, code, message) {
+  return { jsonrpc: '2.0', id, error: { code, message } };
+}
+
+async function handleMcp(request, env, url) {
+  const cors = {
+    'access-control-allow-origin': '*',
+    'access-control-allow-headers': 'content-type, authorization, mcp-protocol-version, mcp-session-id',
+    'access-control-allow-methods': 'POST, GET, OPTIONS',
+  };
+
+  if (request.method === 'OPTIONS') return new Response(null, { status: 204, headers: cors });
+
+  const bearer = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
+  const key = url.searchParams.get('key') || bearer;
+  const expected = await getSetting(env, 'mcp_key');
+  if (!expected || !key || !timingEqual(String(key), String(expected))) {
+    return jsonRpcRaw(rpcError(null, -32001, '未授权：key 不正确或已重置'), 401, cors);
+  }
+
+  if (request.method === 'DELETE') return new Response(null, { status: 204, headers: cors });
+  if (request.method !== 'POST') {
+    return jsonRpcRaw(rpcError(null, -32000, 'MCP 只支持 POST（Streamable HTTP，非 SSE 长连接）'), 405, cors);
+  }
+
+  let payload;
+  try {
+    payload = await request.json();
+  } catch {
+    return jsonRpcRaw(rpcError(null, -32700, 'Parse error'), 400, cors);
+  }
+
+  const list = Array.isArray(payload) ? payload : [payload];
+  const out = [];
+  for (const msg of list) {
+    if (!msg || typeof msg !== 'object') continue;
+    // 通知（没有 id）直接忽略
+    if (msg.id === undefined || msg.id === null) continue;
+    out.push(await mcpDispatch(msg, env, url));
+  }
+
+  if (!out.length) return new Response(null, { status: 202, headers: cors });
+  return jsonRpcRaw(Array.isArray(payload) ? out : out[0], 200, cors);
+}
+
+function jsonRpcRaw(body, status, cors) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...cors },
+  });
+}
+
+async function mcpDispatch(msg, env) {
+  const { id, method, params } = msg;
+  try {
+    if (method === 'initialize') {
+      return rpcResult(id, {
+        protocolVersion: (params && params.protocolVersion) || MCP_PROTOCOL,
+        capabilities: { tools: { listChanged: false } },
+        serverInfo: { name: 'notes-workers', version: '1.0.0' },
+        instructions:
+          '这是一个私人笔记库。用户分享链接或文字时：先用你自己的能力读取原文，整理成 Markdown（简介 / 特色 / 用法等小节），再调用 create_note 写入；不确定是否已记录时先 search_notes。',
+      });
+    }
+    if (method === 'ping') return rpcResult(id, {});
+    if (method === 'tools/list') return rpcResult(id, { tools: MCP_TOOLS });
+    if (method === 'tools/call') return await mcpCallTool(id, params, env);
+    if (method === 'prompts/list') return rpcResult(id, { prompts: [] });
+    if (method === 'resources/list') return rpcResult(id, { resources: [] });
+    return rpcError(id, -32601, `Method not found: ${method}`);
+  } catch (e) {
+    console.error('[mcp]', e && e.stack ? e.stack : e);
+    return rpcError(id, -32603, String((e && e.message) || e));
+  }
+}
+
+async function mcpCallTool(id, params, env) {
+  const name = params && params.name;
+  const args = (params && params.arguments) || {};
+  const tool = MCP_TOOL_MAP[name];
+  if (!tool) return rpcError(id, -32602, `未知工具：${name}`);
+
+  const result = await tool.run(args, env);
+  return rpcResult(id, {
+    content: [{ type: 'text', text: result.text }],
+    isError: !!result.error,
+  });
+}
+
+/* ------------------------------- MCP 工具实现 ----------------------------- */
+async function resolveCategory(env, name) {
+  const clean = String(name || '').trim().slice(0, 40);
+  if (!clean) return null;
+  const found = await env.DB.prepare('SELECT * FROM categories WHERE lower(name) = lower(?)').bind(clean).first();
+  if (found) return found;
+
+  let group = await env.DB.prepare(
+    "SELECT id FROM nav_groups WHERE kind = 'category' ORDER BY sort ASC, created_at ASC LIMIT 1",
+  ).first();
+  if (!group) {
+    // 还没初始化过导航：补一个空骨架再挂分类
+    await ensureSeed(env);
+    group = await env.DB.prepare(
+      "SELECT id FROM nav_groups WHERE kind = 'category' ORDER BY sort ASC, created_at ASC LIMIT 1",
+    ).first();
+  }
+  if (!group) return null;
+
+  const max = await env.DB.prepare('SELECT COALESCE(MAX(sort), -1) AS m FROM categories WHERE group_id = ?')
+    .bind(group.id)
+    .first();
+  const id = crypto.randomUUID();
+  await env.DB.prepare('INSERT INTO categories (id, group_id, name, icon, sort, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+    .bind(id, group.id, clean, 'folder', (max?.m ?? -1) + 1, nowISO())
+    .run();
+  return { id, name: clean };
+}
+
+async function resolveTags(env, names) {
+  const out = [];
+  for (const raw of (Array.isArray(names) ? names : []).slice(0, 12)) {
+    const name = String(raw).replace(/^#/, '').trim().slice(0, 30);
+    if (!name) continue;
+    const found = await env.DB.prepare('SELECT id FROM tags WHERE lower(name) = lower(?)').bind(name).first();
+    if (found) {
+      if (!out.includes(found.id)) out.push(found.id);
+      continue;
+    }
+    const max = await env.DB.prepare('SELECT COALESCE(MAX(sort), -1) AS m FROM tags').first();
+    const id = crypto.randomUUID();
+    await env.DB.prepare('INSERT INTO tags (id, name, hue, sort, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, name, Math.floor(Math.random() * 360), (max?.m ?? -1) + 1, nowISO())
+      .run();
+    out.push(id);
+  }
+  return out;
+}
+
+async function toolCreateNote(args, env) {
+  const title = String(args.title || '').trim();
+  const content = String(args.content || '').trim();
+  if (!title) return { error: true, text: '缺少 title' };
+  if (!content) return { error: true, text: '缺少 content' };
+
+  const cat = await resolveCategory(env, args.category);
+  const tags = await resolveTags(env, args.tags);
+  let body = content;
+  if (args.source_url) body += `\n\n---\n\n来源：${String(args.source_url).trim()}`;
+
+  const note = await insertNote(env, {
+    title,
+    content: body,
+    category_id: cat ? cat.id : null,
+    tags,
+    kind: args.kind,
+    status: args.status,
+    pinned: args.pinned,
+  });
+
+  return {
+    text: [
+      `已写入笔记《${note.title}》`,
+      `id：${note.id}`,
+      `分类：${cat ? cat.name : '未分类'}`,
+      `标签：${tags.length ? tags.length + ' 个' : '无'}`,
+      `字数：${note.word_count}`,
+    ].join('\n'),
+  };
+}
+
+async function toolSearchNotes(args, env) {
+  const q = String(args.query || '').trim();
+  const limit = Math.min(Math.max(Number(args.limit) || 10, 1), 50);
+  const where = [];
+  const binds = [];
+  if (q) {
+    where.push('(title LIKE ? OR content LIKE ?)');
+    binds.push(`%${q}%`, `%${q}%`);
+  }
+  if (args.category) {
+    where.push('category_id IN (SELECT id FROM categories WHERE lower(name) = lower(?))');
+    binds.push(String(args.category));
+  }
+  let sql = 'SELECT id, title, excerpt, category_id, updated_at FROM notes';
+  if (where.length) sql += ' WHERE ' + where.join(' AND ');
+  sql += ' ORDER BY updated_at DESC LIMIT ?';
+  binds.push(limit);
+
+  const { results } = await env.DB.prepare(sql).bind(...binds).all();
+  if (!results || !results.length) return { text: '没有找到匹配的笔记。' };
+
+  const cats = await env.DB.prepare('SELECT id, name FROM categories').all();
+  const catName = new Map((cats.results || []).map((c) => [c.id, c.name]));
+  const lines = results.map(
+    (n, i) => `${i + 1}. ${n.title}（id: ${n.id}）\n   分类：${catName.get(n.category_id) || '未分类'} · 更新：${String(n.updated_at).slice(0, 10)}\n   摘要：${n.excerpt || '—'}`,
+  );
+  return { text: `找到 ${results.length} 篇：\n\n${lines.join('\n')}` };
+}
+
+async function toolGetNote(args, env) {
+  const id = String(args.id || '').trim();
+  const note = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
+  if (!note) return { error: true, text: `没有找到 id 为 ${id} 的笔记` };
+  const cat = note.category_id
+    ? await env.DB.prepare('SELECT name FROM categories WHERE id = ?').bind(note.category_id).first()
+    : null;
+  return {
+    text: `# ${note.title}\n\n分类：${cat ? cat.name : '未分类'} · 类型：${note.kind} · 状态：${note.status}\n更新：${note.updated_at}\n\n---\n\n${note.content}`,
+  };
+}
+
+async function toolUpdateNote(args, env) {
+  const id = String(args.id || '').trim();
+  const current = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
+  if (!current) return { error: true, text: `没有找到 id 为 ${id} 的笔记` };
+
+  const content = args.content === undefined ? current.content : String(args.content);
+  let categoryId = current.category_id;
+  if (args.category !== undefined) {
+    const cat = await resolveCategory(env, args.category);
+    categoryId = cat ? cat.id : null;
+  }
+  const tags = args.tags === undefined ? parseTags(current.tags) : await resolveTags(env, args.tags);
+
+  await env.DB.prepare(
+    `UPDATE notes SET title = ?, content = ?, excerpt = ?, category_id = ?, tags = ?, kind = ?, status = ?, pinned = ?, word_count = ?, updated_at = ?
+      WHERE id = ?`,
+  )
+    .bind(
+      args.title === undefined ? current.title : String(args.title).slice(0, 200),
+      content,
+      makeExcerpt(content),
+      categoryId,
+      JSON.stringify(tags),
+      args.kind === undefined ? current.kind : safeKind(args.kind),
+      args.status === undefined ? current.status : safeStatus(args.status),
+      args.pinned === undefined ? current.pinned : args.pinned ? 1 : 0,
+      countWords(content),
+      nowISO(),
+      id,
+    )
+    .run();
+
+  return { text: `已更新笔记《${args.title === undefined ? current.title : args.title}》` };
+}
+
+async function toolListCategories(args, env) {
+  const cats = await env.DB.prepare(
+    `SELECT c.name, COUNT(n.id) AS c FROM categories c LEFT JOIN notes n ON n.category_id = c.id GROUP BY c.id ORDER BY c.sort ASC`,
+  ).all();
+  const tags = await env.DB.prepare(
+    `SELECT name FROM tags ORDER BY sort ASC`,
+  ).all();
+  const catLines = (cats.results || []).map((c) => `- ${c.name}（${c.c} 篇）`).join('\n') || '（还没有分类）';
+  const tagLines = (tags.results || []).map((t) => `#${t.name}`).join(' ') || '（还没有标签）';
+  return { text: `分类：\n${catLines}\n\n标签：${tagLines}` };
+}
+
+MCP_TOOL_MAP.create_note.run = toolCreateNote;
+MCP_TOOL_MAP.search_notes.run = toolSearchNotes;
+MCP_TOOL_MAP.get_note.run = toolGetNote;
+MCP_TOOL_MAP.update_note.run = toolUpdateNote;
+MCP_TOOL_MAP.list_categories.run = toolListCategories;

@@ -1,0 +1,195 @@
+# 私人笔记库 · Cloudflare Workers + D1
+
+一个跑在 Cloudflare Workers 上的单用户私人笔记应用。界面是极简 SaaS 风格：灰底上的一体化白色外壳、左侧工作区导航（分类 / 标签 / 分组可自定义）、顶栏面包屑 + 搜索、下划线排序 Tab、细边框卡片，三平铺 / 网格 / 列表三种视图。首次打开是空库，分类和标签都由你自己建。
+
+数据存在你自己的 D1 里，访问需要口令，没有第三方能看到内容。
+
+## 界面
+
+| 主列表（三平铺） | 网格视图 |
+| --- | --- |
+| ![](screenshots/01-main.png) | ![](screenshots/02-grid.png) |
+
+| 笔记详情（Markdown 阅读） | 站内编辑 |
+| --- | --- |
+| ![](screenshots/04-detail.png) | ![](screenshots/05-editor.png) |
+
+| 侧边栏编辑模式 | 设置（整页） |
+| --- | --- |
+| ![](screenshots/03-edit-nav.png) | ![](screenshots/07-settings.png) |
+
+登录页：![](screenshots/06-login.png)
+
+## 目录结构
+
+```
+notesWorkers/
+├─ src/index.js      Worker：会话鉴权 + 全部 /api 接口 + 首次自动初始化
+├─ public/           前端（无构建，纯静态）
+│  ├─ index.html
+│  ├─ styles.css
+│  └─ app.js
+├─ schema.sql        D1 建表语句
+├─ wrangler.jsonc    Workers / 静态资源 / D1 绑定配置
+├─ .dev.vars         本地开发用的会话密钥（勿提交）
+├─ screenshots/      界面截图
+└─ package.json
+```
+
+## 功能
+
+- **账号密码登录**：初始账号 `admin` / `admin123`，首次登录自动写入 D1；密码用 PBKDF2-SHA256（2.5 万次迭代 + 随机盐）存储，登录签发 HMAC 签名的 HttpOnly Cookie，30 天会话；同一 IP 连续失败 10 次锁 10 分钟。
+- **设置（整页）**：侧边栏底部「设置」进入独立页面，当前分「账号与安全」「会话」两栏 —— 可改登录账号与密码（需验证当前密码，新密码至少 8 位），并显示当前账号、会话有效期与退出登录。新配置项按 `.settings-section` 往下加即可。
+- **导航完全自定义**：点左下「编辑导航」进入，分组名、分类名、图标（点图标循环切换）、顺序（↑↓）、增删；标签同样可改名 / 排序 / 删除，删除会自动从笔记上摘掉该标签。
+- **排序**：综合（置顶优先）、最近更新、字数最多、标题。
+- **全文搜索**：标题 + 正文 + 标签，输入即筛。
+- **卡片信息**：分类、类型、草稿 / 置顶标记、标签、字数、预计阅读分钟、更新时间。
+- **详情页阅读**：点卡片进入独立阅读页 —— 图标 + 标题 + 「编辑」按钮、标签、六项信息栏（分类 / 类型 / 状态 / 字数 / 阅读时长 / 更新时间）、Markdown 正文。左上角圆形返回按钮，`Esc` 也能返回列表。
+- **站内编辑**：详情页点「编辑」切换成编辑态 —— 标题、分类 / 类型 / 状态下拉、标签多选、Markdown 输入框与「编辑 / 预览」双 Tab、字数统计；保存后自动回到阅读页。`⌘/Ctrl + S` 保存，`Esc` 取消。新建笔记直接进入编辑态。
+- **删除只在编辑态**：阅读页不提供删除入口，避免误删；编辑页右上角并排放「删除（红底白字）」和「保存（白底描边）」，删除仍需二次确认。
+- **MCP 服务**：内置一个 MCP（Streamable HTTP）端点，把地址加进 Cherry Studio / Cursor / Claude 等客户端后，agent 就能把整理好的内容直接写成笔记（见下方「MCP」）。
+- **三种视图**：三平铺 / 网格 / 列表，选择记在 localStorage。
+- 首次打开是空库：只有「全部笔记 / 未分类」两个固定入口和两个空分组，不预置任何分类、标签、示例笔记。
+
+## MCP：让 agent 直接写笔记
+
+设置页 →「MCP 服务」里有一条带密钥的地址，复制后加到支持 MCP 的客户端即可。
+
+```
+https://<你的域名>/mcp?key=<自动生成的密钥>
+```
+
+客户端里选「Streamable HTTP / HTTP」类型，URL 直接粘贴（不要再加 header）。密钥可以随时「重新生成」，旧地址立即失效；也可以不用 query 参数，改成 `Authorization: Bearer <key>`。
+
+| 工具 | 作用 |
+| --- | --- |
+| `create_note` | 写一篇笔记：`title`、`content`（Markdown）、`category`、`tags[]`、`kind`、`status`、`pinned`、`source_url`。分类和标签不存在会自动创建 |
+| `search_notes` | 按关键词 / 分类查已有笔记，返回 id 与摘要 |
+| `get_note` | 按 id 读完整正文 |
+| `update_note` | 改标题 / 正文 / 分类 / 标签 / 状态 |
+| `list_categories` | 列出分类与标签及笔记数 |
+
+典型用法：把一段文字或一个链接丢给 agent，让它先读原文、整理成 Markdown，再落库。例如：
+
+> 帮我把 https://github.com/microsoft/markitdown 整理成一篇笔记，分类放到「开源项目」，标签加上 GitHub、Python。
+
+agent 会抓取仓库页 → 写出「简介 / 特色 / 用法」小节 → 调用 `create_note`，笔记随即出现在列表里（分类和标签会按名字自动建好）。
+
+### 配套 Skill
+
+`skill/notes-mcp/` 是给 agent 用的技能包，负责「用户丢一个链接 → 抓原文 → 整理成 Markdown → 调 create_note」这套流程，包含仓库/文章/工具/代码/想法五套笔记模板、MCP 工具参数说明和一个连通性自检脚本。
+
+```
+skill/notes-mcp/
+├─ SKILL.md                    触发条件、工作流、写作约定、失败处理
+├─ references/note-templates.md  五类内容的骨架与示例
+├─ references/mcp-tools.md       工具参数、返回结构、curl 自检、排错
+└─ scripts/check-mcp.sh          握手 + 列工具，验证地址是否可用
+```
+
+安装到本机（用户级技能，所有工作区可用）：
+
+```bash
+cp -r skill/notes-mcp ~/.workbuddy/skills/
+# 只做连通性检查：
+NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts/check-mcp.sh
+```
+
+装好后对 agent 说「把这个仓库整理成笔记」就会走这套流程；仓库里的这份是源文件，改完记得重新拷贝一次。
+
+## 部署
+
+前置：一个 Cloudflare 账号，本地装好 Node 18+。
+
+```bash
+cd notesWorkers
+npm install
+
+# 1. 创建 D1 数据库，命令会输出 database_id
+npx wrangler d1 create notes-db
+
+# 2. 把上面输出的 database_id 填进 wrangler.jsonc 的 d1_databases[0].database_id
+
+# 3. 建表（远程库）
+npx wrangler d1 execute notes-db --remote --file=./schema.sql
+
+# 4. 设置会话签名密钥
+npx wrangler secret put SESSION_SECRET      # 随便一串长随机字符串：openssl rand -hex 32
+
+# 5. 发布
+npx wrangler deploy
+```
+
+发布完会得到一个 `https://notes-workers.<你的子域>.workers.dev`。
+
+首次打开用 **admin / admin123** 登录，系统会把这份初始凭据写进 D1；登录后立刻进「设置」改成自己的账号密码（页面上会有一条黄色提示，改完自动消失）。
+
+### 本地开发
+
+```bash
+npx wrangler d1 execute notes-db --local --file=./schema.sql
+npx wrangler dev
+```
+
+本地用 `admin` / `admin123` 登录；`.dev.vars` 里只需要放 `SESSION_SECRET`。
+
+### 绑定自己的域名
+
+Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings → Domains & Routes → Add custom domain。
+绑了自定义域名后建议不要再暴露 workers.dev 子域，避免多一个入口。
+
+## 环境变量
+
+| 名称 | 必填 | 说明 |
+| --- | --- | --- |
+| `SESSION_SECRET` | 建议 | 会话签名密钥。更换它会让所有已登录设备下线 |
+
+## 数据结构
+
+- `nav_groups`：侧边栏分组（`kind = category | tag`）
+- `categories`：分类，归属某个分组，带 `icon` 与 `sort`
+- `tags`：标签，带 `hue`（色相，决定小圆点和标签底色）
+- `auth`：单行凭据表（`username / salt / hash / iterations`），由首次登录或设置页写入
+- `app_settings`：键值配置，目前只存 `mcp_key`
+- `notes`：笔记，`tags` 存 JSON 数组；`excerpt` 和 `word_count` 在写入时由 Worker 生成
+
+## 接口一览
+
+所有接口都在 `/api/*`，除 `login` 外都需要会话 Cookie。
+
+```
+POST   /api/login              { username, password }
+GET    /api/me                 { ok, username }
+GET    /api/settings           { username, mcp_url, mcp_key }
+POST   /api/settings           { username, current_password, new_password? }
+POST   /api/settings/mcp-key   重置 MCP 密钥，返回新的 mcp_url
+POST   /api/logout
+GET    /api/bootstrap          一次性返回 groups / categories / tags / notes
+GET    /api/notes
+POST   /api/notes              { title, content, category_id, tags[], kind, status, pinned }
+GET    /api/notes/:id
+PATCH  /api/notes/:id
+DELETE /api/notes/:id
+POST   /api/categories          { name, group_id, icon }
+PATCH  /api/categories/:id      { name?, icon? }
+DELETE /api/categories/:id      笔记转为未分类
+POST   /api/groups              { name, kind }
+PATCH  /api/groups/:id          { name }
+DELETE /api/groups/:id
+POST   /api/tags                { name, hue }
+PATCH  /api/tags/:id            { name?, hue? }
+DELETE /api/tags/:id
+POST   /api/nav/reorder         { type: 'categories'|'tags'|'groups', ids: [] }
+POST   /api/nav/reset           清空导航，只重建两个空分组（笔记保留，分类会丢）
+```
+
+## 注意事项
+
+- `assets.run_worker_first` 必须为 `true`，否则 `/api/*` 会先被静态资源匹配走。
+- `/api/bootstrap` 会返回全部笔记正文，方便前端做即时搜索；笔记量到几千篇、单篇又很长时可以改成只返回摘要，另做 `/api/search`。
+- 删分类不会删笔记（变未分类）；删标签会从所有笔记上摘掉。
+- 想调整配色只改 `public/styles.css` 顶部的 CSS 变量即可。
+- 改密码后，其他设备已登录的 Cookie 在过期前（30 天）仍然有效；要立刻全部踢下线，换掉 `SESSION_SECRET` 并重新 `wrangler deploy`。
+- **初始密码是公开的**（`admin123`），部署完必须第一时间改掉；设置页会一直提示，直到你换掉它。
+- 忘记密码时：删掉 `auth` 表那一行（`DELETE FROM auth`），下次登录会用 `admin` / `admin123` 重新初始化。
+- MCP 端点只认 URL 里的密钥，务必走 HTTPS；密钥一旦贴到别处就等于把写笔记的权限给出去了，记得在设置里重新生成。
