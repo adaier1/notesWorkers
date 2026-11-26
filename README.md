@@ -119,11 +119,11 @@ NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts
 | Variable | `CLOUDFLARE_ACCOUNT_ID` | 控制台的 32 位账号 ID（URL 里那段） |
 | Variable | `D1_DATABASE_ID` | 第 1 步的 Database ID |
 
-4. **push 到 main**（或在 Actions 页点 **Run workflow**）。流水线依次：`npm ci` → 注入配置并自检 → `wrangler d1 migrations apply DB --remote` → `wrangler deploy` → 把 `SESSION_SECRET` 写入 Worker 密钥。
+4. **手动触发部署**：仓库 **Actions → Deploy to Cloudflare → Run workflow**（选 `main`）。工作流只认手动触发，`push` 不会自动上线 —— 什么时候发布由你决定。流水线依次：`npm ci` → 注入配置并自检 → `wrangler d1 migrations apply DB --remote` → `wrangler deploy` → 把 `SESSION_SECRET` 写入 Worker 密钥。
 
 发布完会得到一个 `https://notes-workers.<你的子域>.workers.dev`，首次打开用 **admin / admin123** 登录，系统会把这份初始凭据写进 D1；登录后立刻进「设置」改成自己的账号密码（页面上会有一条黄色提示，改完自动消失）。
 
-> ⚠️ 如果之前在 Cloudflare 控制台开过 **Workers Builds** 的 Git 自动部署，先去关掉，否则一次提交会触发两次部署。
+> ⚠️ 如果之前在 Cloudflare 控制台开过 **Workers Builds** 的 Git 自动部署，先去关掉，否则每次提交 Cloudflare 都会自己发一版（不跑迁移），可能覆盖手动发布的结果。
 
 ### 本地发布（不走 Actions）
 
@@ -154,11 +154,11 @@ npm run dev
 # migrations/0002_add_note_source.sql
 
 npm run db:migrate:local      # 应用到本地库
-npm run db:migrate:remote     # 应用到远程库（push 到 main 时 Actions 也会自动执行）
+npm run db:migrate:remote     # 应用到远程库（手动触发 Actions 时也会执行）
 npm run db:migrations:list    # 看远程还有哪些没应用
 ```
 
-提交并 push 即可：流水线在部署代码前先跑 `wrangler d1 migrations apply DB --remote`，没有新迁移时会跳过（`No migrations to apply!`），有则按编号顺序执行。
+提交并 push 之后，到 **Actions → Deploy to Cloudflare → Run workflow** 触发一次：它会在部署代码前先跑 `wrangler d1 migrations apply DB --remote`，没有新迁移时会跳过（`No migrations to apply!`），有则按编号顺序执行。
 
 `0001_init.sql` 里的语句带 `IF NOT EXISTS`，所以早期手工执行过 `schema.sql` 的库也能安全跑一次，跑完即被记录为已应用。
 

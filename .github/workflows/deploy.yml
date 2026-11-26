@@ -1,11 +1,9 @@
 name: Deploy to Cloudflare
 
-# 只有在 main 有新提交、或在 Actions 页面手动点 Run workflow 时才部署。
-# 刻意不加 pull_request 触发器：外部 Fork 的 PR 不该碰到部署凭据。
+# 只支持手动触发：Actions 页面 → Deploy to Cloudflare → Run workflow。
+# 不监听 push，理由是发布时机由人决定（比如几次提交攒一起发、或数据库迁移想单独挑时间）。
+# 也刻意不加 pull_request 触发器：外部 Fork 的 PR 不该碰到部署凭据。
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
 
 permissions:

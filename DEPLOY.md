@@ -103,9 +103,13 @@ node scripts/prepare-config.js --ci   # 再加三个密钥环境变量，模拟 
 
 ---
 
-## 5. 触发首次部署
+## 5. 触发部署（手动）
 
-push 到 `main`，或到 **Actions → Deploy to Cloudflare → Run workflow** 手动跑一次。
+工作流**只支持手动触发**，`push` 不会自动上线：
+
+**Actions → Deploy to Cloudflare → Run workflow → 分支选 `main` → Run**。
+
+这样发布时机完全可控：几次提交可以攒在一起发，数据库迁移也能挑空闲时段执行。如果确实想要 push 即部署，把 `.github/workflows/deploy.yml` 的 `on:` 加回 `push: branches: [main]` 即可。
 
 工作流（`.github/workflows/deploy.yml`）顺序：
 
@@ -130,7 +134,7 @@ https://notes-workers.<你的子域>.workers.dev
 
 如果之前在控制台开过 **Workers & Pages → 你的 Worker → Settings → Build** 的 Git 连接 / 自动部署，先断开或关闭。
 
-否则同一次 push 会触发两套部署：Cloudflare 那套不会跑 D1 迁移，还可能覆盖 Actions 刚发上去的版本。
+否则每次 push 都会让 Cloudflare 那套自动部署一次（它不跑 D1 迁移），可能把你手动发布的版本覆盖掉。
 
 本项目**只保留 GitHub Actions 一条部署路径**。
 
@@ -157,8 +161,8 @@ https://notes-workers.<你的子域>.workers.dev
 
 | 改动 | 操作 |
 | --- | --- |
-| 前端 / 后端代码 | push 到 `main`，Actions 自动部署 |
-| 数据库结构 | 新增 `migrations/0002_xxx.sql` → push，迁移先于代码执行 |
+| 前端 / 后端代码 | push 到 `main` → Actions 页面手动 Run workflow |
+| 数据库结构 | 新增 `migrations/0002_xxx.sql` → push → 手动 Run workflow，迁移先于代码执行 |
 | 会话密钥 | 改 GitHub Secret `SESSION_SECRET`，再跑一次 workflow（每次部署都会同步） |
 | 换数据库 | 改 GitHub Variable `D1_DATABASE_ID`，重跑 workflow |
 
@@ -168,7 +172,7 @@ https://notes-workers.<你的子域>.workers.dev
 # 1. 新建 migrations/0002_add_source.sql，编号递增，一条一个文件，写纯 SQL
 # 2. 本地先验证
 npx wrangler d1 migrations apply notes-db --local
-# 3. 提交并 push，CI 会执行到远程
+# 3. 提交并 push，然后在 Actions 手动 Run workflow，远程迁移会先于部署执行
 ```
 
 想确认远程状态：
@@ -226,6 +230,7 @@ NOTES_MCP_URL='https://.../mcp?key=...' bash skill/notes-mcp/scripts/check-mcp.s
 | `D1_DATABASE_ID 格式不对` | 复制成了 database_name 或带空格。Database ID 是 UUID 形式，用 `npx wrangler d1 list` 确认 |
 | `No migrations to apply` 但线上缺表 | 该库之前手工建过表，`d1_migrations` 已把 0001 记为已应用；直接写 `0002_xxx.sql` 补差量 |
 | 同一次 push 部署了两次 | Cloudflare 侧的 Git 自动部署没关，回第 6 步 |
+| push 之后线上没变化 | 这是预期行为：工作流只支持手动触发，去 Actions → Deploy to Cloudflare → Run workflow |
 | 页面能打开但登录报 500，日志有 `no such table: notes` | 远程库没跑迁移。Actions 日志看 Apply D1 migrations 那步，或本地 `npx wrangler d1 migrations apply notes-db --remote` |
 | 打开是 404 / 只有 API 能用 | `assets.run_worker_first` 被改成 `false`，`/api/*` 会被静态资源抢走 |
 | 静态资源 404 | `assets.directory` 指向的 `./public` 不存在，或发布时没带上 |
