@@ -99,6 +99,8 @@ NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts
 
 ## 部署
 
+> 逐步说明（含控制台对应操作、自检命令、常见报错）见 **[DEPLOY.md](DEPLOY.md)**，下面是最短路径。
+
 前置：一个 Cloudflare 账号，本地装好 Node 18+。
 
 ```bash

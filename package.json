@@ -8,7 +8,8 @@
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
     "db:local": "wrangler d1 execute notes-db --local --file=./schema.sql",
-    "db:remote": "wrangler d1 execute notes-db --remote --file=./schema.sql"
+    "db:remote": "wrangler d1 execute notes-db --remote --file=./schema.sql",
+    "check": "wrangler deploy --dry-run"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"
