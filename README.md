@@ -29,8 +29,11 @@ notesWorkers/
 │  ├─ index.html
 │  ├─ styles.css
 │  └─ app.js
-├─ schema.sql        D1 建表语句
-├─ wrangler.jsonc    Workers / 静态资源 / D1 绑定配置
+├─ migrations/       D1 迁移文件（0001_init.sql 为初始结构，后续按 0002_xxx.sql 递增）
+├─ scripts/
+│  └─ prepare-config.js  部署前注入 D1 id、校验配置与密钥
+├─ .github/workflows/deploy.yml  GitHub Actions：迁移 D1 + 部署 Worker
+├─ wrangler.jsonc    Workers / 静态资源 / D1 绑定配置（database_id 是占位符）
 ├─ .dev.vars         本地开发用的会话密钥（勿提交）
 ├─ screenshots/      界面截图
 └─ package.json
@@ -99,41 +102,65 @@ NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts
 
 ## 部署
 
-> 逐步说明（含控制台对应操作、自检命令、常见报错）见 **[DEPLOY.md](DEPLOY.md)**，下面是最短路径。
+> 逐步说明（含控制台对应操作、API Token 权限、排错表）见 **[DEPLOY.md](DEPLOY.md)**，下面是最短路径。
 
-前置：一个 Cloudflare 账号，本地装好 Node 18+。
+部署由 **GitHub Actions** 负责，仓库里不放任何真实密钥：`wrangler.jsonc` 的 `database_id` 是占位符 `__D1_DATABASE_ID__`，流水线运行时由 `scripts/prepare-config.js` 用 GitHub 的 Variables 替换。
+
+### 一次性配置（约 5 分钟）
+
+1. **建 D1 库**：控制台 **Storage & Databases → D1** 新建 `notes-db`，或在本地 `npx wrangler d1 create notes-db`，记下 Database ID。
+2. **建 API Token**：Cloudflare → My Profile → API Tokens → Create Custom Token，权限给 Account 级的 `Workers Scripts:Edit`、`D1:Edit`、`Account Settings:Read`。
+3. **写进 GitHub**：仓库 **Settings → Secrets and variables → Actions**：
+
+| 类型 | 名称 | 值 |
+| --- | --- | --- |
+| Secret | `CLOUDFLARE_API_TOKEN` | 上一步的 Token |
+| Secret | `SESSION_SECRET` | `openssl rand -hex 32` 的输出 |
+| Variable | `CLOUDFLARE_ACCOUNT_ID` | 控制台的 32 位账号 ID（URL 里那段） |
+| Variable | `D1_DATABASE_ID` | 第 1 步的 Database ID |
+
+4. **push 到 main**（或在 Actions 页点 **Run workflow**）。流水线依次：`npm ci` → 注入配置并自检 → `wrangler d1 migrations apply DB --remote` → `wrangler deploy` → 把 `SESSION_SECRET` 写入 Worker 密钥。
+
+发布完会得到一个 `https://notes-workers.<你的子域>.workers.dev`，首次打开用 **admin / admin123** 登录，系统会把这份初始凭据写进 D1；登录后立刻进「设置」改成自己的账号密码（页面上会有一条黄色提示，改完自动消失）。
+
+> ⚠️ 如果之前在 Cloudflare 控制台开过 **Workers Builds** 的 Git 自动部署，先去关掉，否则一次提交会触发两次部署。
+
+### 本地发布（不走 Actions）
 
 ```bash
-cd notesWorkers
-npm install
+# macOS / Linux
+D1_DATABASE_ID=xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx npm run deploy
 
-# 1. 创建 D1 数据库，命令会输出 database_id
-npx wrangler d1 create notes-db
-
-# 2. 把上面输出的 database_id 填进 wrangler.jsonc 的 d1_databases[0].database_id
-
-# 3. 建表（远程库）
-npx wrangler d1 execute notes-db --remote --file=./schema.sql
-
-# 4. 设置会话签名密钥
-npx wrangler secret put SESSION_SECRET      # 随便一串长随机字符串：openssl rand -hex 32
-
-# 5. 发布
-npx wrangler deploy
+# Windows PowerShell
+$env:D1_DATABASE_ID="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"; npm run deploy
 ```
 
-发布完会得到一个 `https://notes-workers.<你的子域>.workers.dev`。
-
-首次打开用 **admin / admin123** 登录，系统会把这份初始凭据写进 D1；登录后立刻进「设置」改成自己的账号密码（页面上会有一条黄色提示，改完自动消失）。
+`npm run deploy` = 注入 D1 id → 应用远程迁移 → `wrangler deploy`。占位符没替换、密钥缺失或配置不完整时，脚本会直接报错退出，不会发出半成品。
 
 ### 本地开发
 
 ```bash
-npx wrangler d1 execute notes-db --local --file=./schema.sql
-npx wrangler dev
+npm run dev
 ```
 
-本地用 `admin` / `admin123` 登录；`.dev.vars` 里只需要放 `SESSION_SECRET`。
+`dev` 前面挂了 `predev`，启动前会自动把本地库的迁移补齐（首次会自动建库建表），所以不需要再手动建表。本地用 `admin` / `admin123` 登录；`.dev.vars` 里只需要放 `SESSION_SECRET`。
+
+### 数据库变更（D1 Migrations）
+
+结构变更一律走 `migrations/` 目录，Wrangler 会在库里维护 `d1_migrations` 表记录已应用的版本，不会重复执行。
+
+```bash
+# 新增变更：编号递增、一条一文件，内容写纯 SQL
+# migrations/0002_add_note_source.sql
+
+npm run db:migrate:local      # 应用到本地库
+npm run db:migrate:remote     # 应用到远程库（push 到 main 时 Actions 也会自动执行）
+npm run db:migrations:list    # 看远程还有哪些没应用
+```
+
+提交并 push 即可：流水线在部署代码前先跑 `wrangler d1 migrations apply DB --remote`，没有新迁移时会跳过（`No migrations to apply!`），有则按编号顺序执行。
+
+`0001_init.sql` 里的语句带 `IF NOT EXISTS`，所以早期手工执行过 `schema.sql` 的库也能安全跑一次，跑完即被记录为已应用。
 
 ### 绑定自己的域名
 
@@ -144,7 +171,9 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 
 | 名称 | 必填 | 说明 |
 | --- | --- | --- |
-| `SESSION_SECRET` | 建议 | 会话签名密钥。更换它会让所有已登录设备下线 |
+| `SESSION_SECRET` | 建议 | 会话签名密钥，由 Actions 从 GitHub Secrets 写入 Worker。更换它会让所有已登录设备下线 |
+
+构建期变量（只给脚本/CI 用，不进 Worker 运行时）：`D1_DATABASE_ID`、`CLOUDFLARE_API_TOKEN`、`CLOUDFLARE_ACCOUNT_ID`。
 
 ## 数据结构
 
@@ -154,6 +183,8 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 - `auth`：单行凭据表（`username / salt / hash / iterations`），由首次登录或设置页写入
 - `app_settings`：键值配置，目前只存 `mcp_key`
 - `notes`：笔记，`tags` 存 JSON 数组；`excerpt` 和 `word_count` 在写入时由 Worker 生成
+
+以上结构定义在 `migrations/0001_init.sql`（初始迁移），索引一并建在迁移里。
 
 ## 接口一览
 

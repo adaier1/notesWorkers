@@ -1,5 +1,13 @@
--- 私人笔记库 · D1 数据结构
--- 用法：npx wrangler d1 execute notes-db --local --file=./schema.sql
+-- Migration number: 0001 	 2026-11-26T15:10:00.000Z
+--
+-- 私人笔记库 · 初始数据结构（由原 schema.sql 转换而来）
+--
+-- 应用迁移：
+--   npm run db:migrate:local     # 本地
+--   npm run db:migrate:remote    # 线上
+--
+-- 说明：语句全部带 IF NOT EXISTS，因此对「早期已手工执行过 schema.sql」的库
+-- 也能安全执行一次，执行后 Wrangler 会把 0001 记录进 d1_migrations，此后不再重复跑。
 
 CREATE TABLE IF NOT EXISTS nav_groups (
   id         TEXT PRIMARY KEY,

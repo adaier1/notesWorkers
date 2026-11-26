@@ -11,11 +11,19 @@
     "run_worker_first": true
   },
 
+  // D1：结构与变更全部走 migrations/ 下的迁移文件（wrangler d1 migrations apply）
+  //
+  // database_id 故意留占位符：这是个公开仓库，真实 id 不进去。
+  // 部署前由 scripts/prepare-config.js 用环境变量 D1_DATABASE_ID 替换（一次性、不回写仓库）。
+  //   - CI：GitHub Actions 读 vars.D1_DATABASE_ID
+  //   - 本地：D1_DATABASE_ID=xxx npm run deploy
+  // 只用 --local 开发时不替换也能跑，占位符对本地库没有影响。
   "d1_databases": [
     {
       "binding": "DB",
       "database_name": "notes-db",
-      "database_id": "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+      "database_id": "__D1_DATABASE_ID__",
+      "migrations_dir": "migrations"
     }
   ],
 
