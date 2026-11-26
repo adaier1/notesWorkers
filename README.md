@@ -193,3 +193,7 @@ POST   /api/nav/reset           清空导航，只重建两个空分组（笔记
 - **初始密码是公开的**（`admin123`），部署完必须第一时间改掉；设置页会一直提示，直到你换掉它。
 - 忘记密码时：删掉 `auth` 表那一行（`DELETE FROM auth`），下次登录会用 `admin` / `admin123` 重新初始化。
 - MCP 端点只认 URL 里的密钥，务必走 HTTPS；密钥一旦贴到别处就等于把写笔记的权限给出去了，记得在设置里重新生成。
+
+## License
+
+Apache-2.0，见 [LICENSE](LICENSE)。
