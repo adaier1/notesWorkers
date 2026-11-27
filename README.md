@@ -85,12 +85,26 @@ agent 会抓取仓库页 → 写出「简介 / 特色 / 用法」小节 → 调�
 ```
 skill/notes-mcp/
 ├─ SKILL.md                    触发条件、工作流、写作约定、失败处理
+├─ INSTALL.md                  安装说明（给 agent 照做的那种）
 ├─ references/note-templates.md  五类内容的骨架与示例
 ├─ references/mcp-tools.md       工具参数、返回结构、curl 自检、排错
 └─ scripts/check-mcp.sh          握手 + 列工具，验证地址是否可用
 ```
 
-安装到本机（用户级技能，所有工作区可用）：
+**方式 0：让 agent 自动安装（最省事）**
+
+把下面这段直接复制发你的 agent，它会照着 `INSTALL.md` 完成下载、复制与校验：
+
+```
+Copy the prompt below and send it to your Agent to perform automated installation:
+
+请按这个说明，为我安装 notes-mcp Skill：
+https://raw.githubusercontent.com/adaier1/notesWorkers/main/skill/notes-mcp/INSTALL.md
+```
+
+**方式 1：手动拷贝**
+
+装到本机（用户级技能，所有工作区可用）：
 
 ```bash
 cp -r skill/notes-mcp ~/.workbuddy/skills/
@@ -98,7 +112,7 @@ cp -r skill/notes-mcp ~/.workbuddy/skills/
 NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts/check-mcp.sh
 ```
 
-装好后对 agent 说「把这个仓库整理成笔记」就会走这套流程；仓库里的这份是源文件，改完记得重新拷贝一次。
+装好后对 agent 说「把这个仓库整理成笔记」就会走这套流程；仓库里的这份是源文件，改过之后记得重跑一次安装（方式 0 或方式 1）才会同步到本机。
 
 ## 部署
 
