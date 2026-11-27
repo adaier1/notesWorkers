@@ -1,0 +1,19 @@
+{
+  "_说明": "标签同义词。用途只有一个：把你想写的词映射到用户库里已有的标签上，避免造重复标签（Docker / docker / Docker Compose 三份）。它不修改、不覆盖用户已有的标签。左边的 key 是建议写入的规范写法，右边是能被识别为同义的写法。按自己的库继续加。",
+  "aliases": {
+    "Docker": ["docker", "docker compose", "docker-compose", "compose", "容器", "container"],
+    "Cloudflare": ["cloudflare workers", "workers", "cf workers", "cloudflare pages", "cf"],
+    "LLM": ["大语言模型", "大模型", "llm", "gpt", "chatgpt"],
+    "NAS": ["群晖", "synology", "dsm", "黑群晖", "威联通", "qnap"],
+    "Nginx": ["nginx", "反代", "反向代理", "reverse proxy"],
+    "PostgreSQL": ["postgres", "postgresql", "pgsql", "pg"],
+    "SQLite": ["sqlite", "sqlite3"],
+    "Redis": ["redis", "缓存队列"],
+    "RAG": ["rag", "检索增强", "retrieval augmented generation"],
+    "向量数据库": ["vector db", "vector database", "向量库", "embedding 数据库"],
+    "CI/CD": ["cicd", "ci cd", "流水线", "github actions", "actions"],
+    "静态站点": ["ssg", "静态网站", "static site", "hugo", "hexo", "astro"],
+    "自建": ["self-hosted", "selfhosted", "自托管", "私有部署"],
+    "备份": ["backup", "快照", "snapshot", "灾备"]
+  }
+}

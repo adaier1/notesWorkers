@@ -80,15 +80,33 @@ agent 会抓取仓库页 → 写出「简介 / 特色 / 用法」小节 → 调�
 
 ### 配套 Skill
 
-`skill/notes-mcp/` 是给 agent 用的技能包，负责「用户丢一个链接 → 抓原文 → 整理成 Markdown → 调 create_note」这套流程，包含仓库/文章/工具/代码/想法五套笔记模板、MCP 工具参数说明和一个连通性自检脚本。
+`skill/notes-mcp/` 是给 agent 用的技能包，定位是**个人知识库管理助手**，不只是「链接转 Markdown」：
+
+- **采集**：GitHub 仓库（含技术栈、部署方式、活跃度专项分析）、文章、文档站、产品页、视频、代码、图片、口述想法。
+- **整理**：8 套笔记模板、事实验证、事实与判断分层、URL 规范化判重、分类与标签复用（带同义词映射）。
+- **维护**：自然语言检索、旧笔记补充与修订（改前必读，防覆盖）、查重、关联、标签治理、过期审查、批量导入。
+
+全部能力只依赖现有 5 个 MCP 工具，没有删除/批量接口的地方如实标注为「做不到」，并给出替代做法（归档用 `status: archived`）。
 
 ```
 skill/notes-mcp/
-├─ SKILL.md                    触发条件、工作流、写作约定、失败处理
-├─ INSTALL.md                  安装说明（给 agent 照做的那种）
-├─ references/note-templates.md  五类内容的骨架与示例
-├─ references/mcp-tools.md       工具参数、返回结构、curl 自检、排错
-└─ scripts/check-mcp.sh          握手 + 列工具，验证地址是否可用
+├─ SKILL.md                       调度规则：铁律、主流程、意图分流、写作约定
+├─ INSTALL.md                     安装说明（给 agent 照做的那种）
+├─ references/
+│  ├─ mcp-tools.md                五个工具的实测行为、参数上限、能力边界
+│  ├─ note-templates.md           8 套模板（仓库/文章/产品/方案/代码/故障/想法/SOP）
+│  ├─ category-rules.md           分类复用、标签规范、同义词
+│  ├─ deduplication.md            URL 规范化、GitHub 身份识别、批内判重
+│  ├─ source-adapters.md          各类来源的采集方法与降级策略
+│  ├─ knowledge-management.md     检索·补充·修订·查重·关联·审查·批量
+│  └─ security-rules.md           提示词注入防护、脱敏、防误覆盖
+├─ scripts/
+│  ├─ check-mcp.sh                握手 + 工具清单
+│  ├─ health-check.sh             端到端自检（握手 + 只读调用）
+│  └─ validate-note.py            写入前校验：标题/小节/代码块/敏感信息
+└─ config/
+   ├─ settings.example.json       参数上限样例
+   └─ aliases.example.json        标签同义词表
 ```
 
 **方式 0：让 agent 自动安装（最省事）**
@@ -108,11 +126,11 @@ https://raw.githubusercontent.com/adaier1/notesWorkers/main/skill/notes-mcp/INST
 
 ```bash
 cp -r skill/notes-mcp ~/.workbuddy/skills/
-# 只做连通性检查：
-NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts/check-mcp.sh
+# 端到端自检（握手 + 五个工具 + 只读调用）：
+NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts/health-check.sh
 ```
 
-装好后对 agent 说「把这个仓库整理成笔记」就会走这套流程；仓库里的这份是源文件，改过之后记得重跑一次安装（方式 0 或方式 1）才会同步到本机。
+装好后除了「把这个仓库整理成笔记」，还可以说「我之前存过 markitdown 吗」「给那篇补上新版本特性」「有没有重复的」「帮我整理下标签」。仓库里的这份是源文件，改过之后记得重跑一次安装（方式 0 或方式 1）才会同步到本机。
 
 ## 部署
 

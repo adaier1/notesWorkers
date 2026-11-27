@@ -1,0 +1,19 @@
+{
+  "_说明": "这是给人看的约定样例，不是被程序自动读取的运行时配置。脚本只认环境变量 NOTES_MCP_URL。limits 与服务端实现对齐，改大没有意义——服务端会截断。",
+  "mcp_url": "https://notes.example.workers.dev/mcp?key=REPLACE_ME",
+  "defaults": {
+    "kind": "clip",
+    "status": "active",
+    "category": "技术笔记",
+    "tags": []
+  },
+  "limits": {
+    "max_title_length": 200,
+    "max_category_length": 40,
+    "max_tags": 12,
+    "max_tag_length": 30,
+    "max_source_url_length": 500,
+    "search_limit_default": 10,
+    "search_limit_max": 50
+  }
+}

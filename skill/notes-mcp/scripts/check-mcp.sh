@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
-# 检查 notes-mcp 是否可用：握手 + 列出工具
+# 检查 notes-mcp 是否可用：握手 → 列工具 → 核对五个工具是否齐全
 #
 # 用法：
 #   NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash check-mcp.sh
 #   bash check-mcp.sh 'https://xxx.workers.dev/mcp?key=...'
 #
-# 退出码：0 正常，1 连接或鉴权失败，2 用法/依赖问题
+# 退出码：0 正常，1 连接/鉴权/工具缺失，2 用法或依赖问题
 
 set -u
 
@@ -20,6 +20,8 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 2
 fi
 
+REQUIRED="create_note search_notes get_note update_note list_categories"
+
 init_payload='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check-mcp","version":"1"}}}'
 
 if ! INIT=$(curl -sS -m 20 -X POST "$URL" -H 'content-type: application/json' -d "$init_payload" 2>&1); then
@@ -30,8 +32,9 @@ fi
 
 case "$INIT" in
   *'"error"'*)
-    echo "✗ 握手失败（多半是 key 失效）："
+    echo "✗ 握手失败（多半是 key 失效或已重置）："
     echo "$INIT"
+    echo "→ 回笔记应用「设置 → MCP 服务」重新复制地址。"
     exit 1
     ;;
 esac
@@ -42,23 +45,53 @@ TOOLS=$(curl -sS -m 20 -X POST "$URL" -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
 
 PY=""
-for candidate in python3 python; do
+for candidate in python3 python py; do
   if command -v "$candidate" >/dev/null 2>&1; then
     PY="$candidate"
     break
   fi
 done
 
-if [ -n "$PY" ]; then
-  printf '%s' "$TOOLS" | "$PY" -c '
-import json, sys
-data = json.load(sys.stdin)
-tools = data.get("result", {}).get("tools", [])
-if not tools:
-    print("✗ 没有返回任何工具")
-    sys.exit(1)
-print("✓ 工具 %d 个：%s" % (len(tools), ", ".join(t["name"] for t in tools)))
-'
-else
+if [ -z "$PY" ]; then
+  echo "· 没装 python，直接输出原始返回，请人工核对是否含五个工具："
   echo "$TOOLS"
+  exit 0
 fi
+
+NAMES=$(printf '%s' "$TOOLS" | "$PY" -c '
+import json, sys
+try:
+    data = json.load(sys.stdin)
+except Exception:
+    sys.exit("PARSE_ERROR")
+tools = data.get("result", {}).get("tools", [])
+for t in tools:
+    print(t["name"])
+')
+
+if [ "$NAMES" = "PARSE_ERROR" ]; then
+  echo "✗ 返回不是合法 JSON，可能被打到了 404 页面或网关错误："
+  echo "$TOOLS"
+  exit 1
+fi
+
+if [ -z "$NAMES" ]; then
+  echo "✗ tools/list 没返回任何工具（服务端版本可能过旧，重新部署 Worker）"
+  exit 1
+fi
+
+COUNT=$(printf '%s\n' "$NAMES" | wc -l | tr -d ' ')
+echo "✓ 工具 ${COUNT} 个：$(printf '%s' "$NAMES" | tr '\n' ' ')"
+
+MISSING=""
+for t in $REQUIRED; do
+  printf '%s\n' "$NAMES" | grep -qx "$t" || MISSING="$MISSING $t"
+done
+
+if [ -n "$MISSING" ]; then
+  echo "✗ 缺少工具：$MISSING"
+  echo "→ 服务端版本较旧，重新部署 Worker 后再试。"
+  exit 1
+fi
+
+echo "✓ 五个工具齐全，可以写笔记"
