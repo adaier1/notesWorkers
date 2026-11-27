@@ -42,7 +42,7 @@ https://<你的域名>/mcp?key=<32 位密钥>
 | `kind` | enum | 否 | `doc` / `code` / `idea` / `todo` / `clip`，默认 `doc` |
 | `status` | enum | 否 | `active` / `draft` / `archived`，默认 `active` |
 | `pinned` | boolean | 否 | 是否置顶 |
-| `source_url` | string | 否 | 来源链接，会以 `---\n\n来源：<url>` 追加到正文末尾 |
+| `source_url` | string | 否 | 原始文章 / 仓库链接，单独存进「原文」字段并显示在详情页元信息里（可点击打开）。正文里不要再重复贴这个地址 |
 
 返回文本示例：
 
@@ -79,9 +79,9 @@ id：07a7d9b6-…
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `id` | string | 必填 |
-| `title` / `content` / `category` / `tags` / `kind` / `status` / `pinned` | — | 同 create_note |
+| `title` / `content` / `category` / `tags` / `kind` / `status` / `pinned` / `source_url` | — | 同 create_note |
 
-注意：`content` 是**整篇替换**，不是追加。要追加内容时先 `get_note`，拼接后再传完整正文。
+注意：`content` 是**整篇替换**，不是追加。要追加内容时先 `get_note`，拼接后再传完整正文。`source_url` 传空字符串表示清空原文链接。
 
 ### list_categories
 

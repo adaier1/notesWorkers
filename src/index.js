@@ -205,6 +205,23 @@ function safeStatus(v) {
   return STATUSES.includes(v) ? v : 'active';
 }
 
+// 原文链接：只留 http(s)，裸域名补 https://，其余一律丢弃（前端渲染成 <a href>，必须防 javascript: 之类）
+function safeUrl(v) {
+  let s = String(v == null ? '' : v).trim();
+  if (!s) return '';
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) {
+    if (!/^[\w-]+(\.[\w-]+)+/.test(s)) return '';
+    s = 'https://' + s;
+  }
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return '';
+    return u.href.slice(0, 500);
+  } catch {
+    return '';
+  }
+}
+
 function parseTags(v) {
   if (Array.isArray(v)) return v.map(String).slice(0, 24);
   if (typeof v === 'string') {
@@ -387,7 +404,7 @@ async function handleBootstrap(env) {
     env.DB.prepare('SELECT * FROM tags ORDER BY sort ASC, created_at ASC'),
     env.DB.prepare(
       `SELECT id, title, content, excerpt, category_id, tags, kind, status, pinned,
-              word_count, created_at, updated_at
+              source_url, word_count, created_at, updated_at
          FROM notes ORDER BY updated_at DESC`,
     ),
   ]);
@@ -402,7 +419,7 @@ async function handleBootstrap(env) {
 async function listNotes(env) {
   const { results } = await env.DB.prepare(
     `SELECT id, title, content, excerpt, category_id, tags, kind, status, pinned,
-            word_count, created_at, updated_at
+            source_url, word_count, created_at, updated_at
        FROM notes ORDER BY updated_at DESC`,
   ).all();
   return json({ notes: (results || []).map((n) => ({ ...n, tags: parseTags(n.tags) })) });
@@ -414,13 +431,16 @@ async function getNote(env, id) {
   return json({ note: { ...row, tags: parseTags(row.tags) } });
 }
 
-async function insertNote(env, { title, content, category_id = null, tags = [], kind, status, pinned }) {
+async function insertNote(
+  env,
+  { title, content, category_id = null, tags = [], kind, status, pinned, source_url },
+) {
   const id = crypto.randomUUID();
   const ts = nowISO();
   const text = String(content || '');
   await env.DB.prepare(
-    `INSERT INTO notes (id, title, content, excerpt, category_id, tags, kind, status, pinned, word_count, created_at, updated_at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO notes (id, title, content, excerpt, category_id, tags, kind, status, pinned, source_url, word_count, created_at, updated_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
     .bind(
       id,
@@ -432,6 +452,7 @@ async function insertNote(env, { title, content, category_id = null, tags = [], 
       safeKind(kind),
       safeStatus(status),
       pinned ? 1 : 0,
+      safeUrl(source_url),
       countWords(text),
       ts,
       ts,
@@ -458,6 +479,7 @@ async function saveNote(request, env, id) {
       kind: body.kind,
       status: body.status,
       pinned: body.pinned,
+      source_url: body.source_url,
     });
     return json({ note: { ...row, tags: parseTags(row.tags) } }, 201);
   }
@@ -475,13 +497,14 @@ async function saveNote(request, env, id) {
     kind: body.kind === undefined ? current.kind : safeKind(body.kind),
     status: body.status === undefined ? current.status : safeStatus(body.status),
     pinned: body.pinned === undefined ? current.pinned : body.pinned ? 1 : 0,
+    source_url: body.source_url === undefined ? current.source_url : safeUrl(body.source_url),
     word_count: countWords(content),
     updated_at: ts,
   };
 
   await env.DB.prepare(
     `UPDATE notes SET title = ?, content = ?, excerpt = ?, category_id = ?, tags = ?,
-            kind = ?, status = ?, pinned = ?, word_count = ?, updated_at = ?
+            kind = ?, status = ?, pinned = ?, source_url = ?, word_count = ?, updated_at = ?
        WHERE id = ?`,
   )
     .bind(
@@ -493,6 +516,7 @@ async function saveNote(request, env, id) {
       next.kind,
       next.status,
       next.pinned,
+      next.source_url,
       next.word_count,
       next.updated_at,
       id,
@@ -727,7 +751,11 @@ const MCP_TOOLS = [
         },
         status: { type: 'string', enum: ['active', 'draft', 'archived'], description: '状态，默认 active' },
         pinned: { type: 'boolean', description: '是否置顶' },
-        source_url: { type: 'string', description: '来源链接，会追加到正文末尾' },
+        source_url: {
+          type: 'string',
+          description:
+            '原始文章 / GitHub 仓库链接，如 https://github.com/owner/repo。会单独存进「原文」字段并显示在详情页元信息里（可点击打开），正文里不要再重复贴这个地址。',
+        },
       },
       required: ['title', 'content'],
     },
@@ -770,6 +798,10 @@ const MCP_TOOLS = [
         kind: { type: 'string', enum: ['doc', 'code', 'idea', 'todo', 'clip'] },
         status: { type: 'string', enum: ['active', 'draft', 'archived'] },
         pinned: { type: 'boolean' },
+        source_url: {
+          type: 'string',
+          description: '原始文章 / 仓库链接；传空字符串表示清空',
+        },
       },
       required: ['id'],
     },
@@ -849,7 +881,7 @@ async function mcpDispatch(msg, env) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'notes-workers', version: '1.0.0' },
         instructions:
-          '这是一个私人笔记库。用户分享链接或文字时：先用你自己的能力读取原文，整理成 Markdown（简介 / 特色 / 用法等小节），再调用 create_note 写入；不确定是否已记录时先 search_notes。',
+          '这是一个私人笔记库。用户分享链接或文字时：先用你自己的能力读取原文，整理成 Markdown（简介 / 特色 / 用法等小节），再调用 create_note 写入（原文 / 仓库地址放进 source_url，正文别再重复贴）；不确定是否已记录时先 search_notes。',
       });
     }
     if (method === 'ping') return rpcResult(id, {});
@@ -934,17 +966,16 @@ async function toolCreateNote(args, env) {
 
   const cat = await resolveCategory(env, args.category);
   const tags = await resolveTags(env, args.tags);
-  let body = content;
-  if (args.source_url) body += `\n\n---\n\n来源：${String(args.source_url).trim()}`;
 
   const note = await insertNote(env, {
     title,
-    content: body,
+    content,
     category_id: cat ? cat.id : null,
     tags,
     kind: args.kind,
     status: args.status,
     pinned: args.pinned,
+    source_url: args.source_url,
   });
 
   return {
@@ -953,6 +984,7 @@ async function toolCreateNote(args, env) {
       `id：${note.id}`,
       `分类：${cat ? cat.name : '未分类'}`,
       `标签：${tags.length ? tags.length + ' 个' : '无'}`,
+      `原文：${note.source_url || '未填写'}`,
       `字数：${note.word_count}`,
     ].join('\n'),
   };
@@ -995,7 +1027,7 @@ async function toolGetNote(args, env) {
     ? await env.DB.prepare('SELECT name FROM categories WHERE id = ?').bind(note.category_id).first()
     : null;
   return {
-    text: `# ${note.title}\n\n分类：${cat ? cat.name : '未分类'} · 类型：${note.kind} · 状态：${note.status}\n更新：${note.updated_at}\n\n---\n\n${note.content}`,
+    text: `# ${note.title}\n\n分类：${cat ? cat.name : '未分类'} · 类型：${note.kind} · 状态：${note.status}${note.source_url ? `\n原文：${note.source_url}` : ''}\n更新：${note.updated_at}\n\n---\n\n${note.content}`,
   };
 }
 
@@ -1013,7 +1045,7 @@ async function toolUpdateNote(args, env) {
   const tags = args.tags === undefined ? parseTags(current.tags) : await resolveTags(env, args.tags);
 
   await env.DB.prepare(
-    `UPDATE notes SET title = ?, content = ?, excerpt = ?, category_id = ?, tags = ?, kind = ?, status = ?, pinned = ?, word_count = ?, updated_at = ?
+    `UPDATE notes SET title = ?, content = ?, excerpt = ?, category_id = ?, tags = ?, kind = ?, status = ?, pinned = ?, source_url = ?, word_count = ?, updated_at = ?
       WHERE id = ?`,
   )
     .bind(
@@ -1025,6 +1057,7 @@ async function toolUpdateNote(args, env) {
       args.kind === undefined ? current.kind : safeKind(args.kind),
       args.status === undefined ? current.status : safeStatus(args.status),
       args.pinned === undefined ? current.pinned : args.pinned ? 1 : 0,
+      args.source_url === undefined ? current.source_url : safeUrl(args.source_url),
       countWords(content),
       nowISO(),
       id,

@@ -7,6 +7,23 @@ const $$ = (sel, root = document) => Array.from(root.querySelectorAll(sel));
 const esc = (s) =>
   String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 
+/* 原文链接规范化：裸域名补 https://，只接受 http(s)，不合法返回 null */
+function normalizeUrl(v) {
+  let s = String(v || '').trim();
+  if (!s) return '';
+  if (!/^[a-z][a-z0-9+.-]*:/i.test(s)) {
+    if (!/^[\w-]+(\.[\w-]+)+/.test(s)) return null;
+    s = `https://${s}`;
+  }
+  try {
+    const u = new URL(s);
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return null;
+    return u.href.slice(0, 500);
+  } catch {
+    return null;
+  }
+}
+
 /* --------------------------------- 图标 ---------------------------------- */
 const svg = (p) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${p}</svg>`;
@@ -28,6 +45,8 @@ const ICONS = {
 };
 
 const ICON_BACK = svg('<path d="m14 6-6 6 6 6"/>');
+const ICON_EXT =
+  '<svg class="ext-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h6v6M19 5l-7 7M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>';
 const ICON_PIN = svg('<path d="M9 4h6l-1.2 5.2 3.2 3.3H7l3.2-3.3L9 4Z"/><path d="M12 12.5V20"/>');
 
 const ARROW_UP = svg('<path d="m6 14 6-6 6 6"/>');
@@ -266,6 +285,131 @@ function closeNavEditor() {
   renderHead();
 }
 
+/* ------------------------------ 通用弹框 ------------------------------ */
+/* 用页面内的居中卡片替代浏览器 confirm / prompt：遮罩点击取消、Esc 取消、Enter 确认 */
+let appModalResolve = null;
+let appModalRead = null;
+
+function appModalOpen() {
+  const m = $('#appModal');
+  return !!m && !m.hidden;
+}
+
+function closeAppModal(result) {
+  const m = $('#appModal');
+  if (!m || m.hidden) return;
+  m.hidden = true;
+  // 上层的「编辑导航」弹框还开着时，保持 body 不滚动
+  const nav = $('#navModal');
+  if (!nav || nav.hidden) document.body.classList.remove('modal-open');
+  appModalRead = null;
+  const resolve = appModalResolve;
+  appModalResolve = null;
+  if (resolve) resolve(result);
+}
+
+function openAppModal({
+  title,
+  desc = '',
+  contentHTML = '',
+  hint = '',
+  okText = '确定',
+  cancelText = '取消',
+  danger = false,
+  read = null,
+  onMount = null,
+}) {
+  if (appModalResolve) closeAppModal(null);
+
+  const modal = $('#appModal');
+  const descEl = $('#appModalDesc');
+  const body = $('#appModalBody');
+  const ok = $('#appModalOk');
+  const cancel = $('#appModalCancel');
+
+  $('#appModalTitle').textContent = title;
+  descEl.textContent = desc;
+  descEl.hidden = !desc;
+  body.innerHTML = contentHTML;
+  body.hidden = !contentHTML;
+  $('#appModalHint').textContent = hint;
+  ok.textContent = okText;
+  ok.classList.toggle('is-danger', !!danger);
+  cancel.textContent = cancelText;
+  cancel.hidden = !cancelText;
+
+  appModalRead = read;
+  modal.hidden = false;
+  document.body.classList.add('modal-open');
+  if (onMount) onMount();
+
+  return new Promise((resolve) => {
+    appModalResolve = resolve;
+    setTimeout(() => {
+      const input = $('#appModalInput');
+      if (input) {
+        input.focus();
+        input.select();
+      } else {
+        ok.focus();
+      }
+    }, 30);
+  });
+}
+
+function submitAppModal() {
+  const ok = $('#appModalOk');
+  if (!ok) return;
+  const v = appModalRead ? appModalRead() : true;
+  if (v === null) return; // 校验没过，留在弹框里
+  closeAppModal(v);
+}
+
+async function askConfirm({ title, message = '', hint = '', okText = '删除', cancelText = '取消', danger = true }) {
+  const r = await openAppModal({
+    title,
+    contentHTML: message ? `<p class="app-modal-text">${esc(message)}</p>` : '',
+    hint,
+    okText,
+    cancelText,
+    danger,
+  });
+  return r === true;
+}
+
+async function askText({
+  title,
+  label = '',
+  value = '',
+  placeholder = '',
+  hint = '',
+  okText = '确定',
+  maxlength = 40,
+}) {
+  const r = await openAppModal({
+    title,
+    contentHTML: `<label class="app-field">${
+      label ? `<span>${esc(label)}</span>` : ''
+    }<input id="appModalInput" type="text" maxlength="${maxlength}" value="${esc(value)}" placeholder="${esc(
+      placeholder,
+    )}" autocomplete="off" spellcheck="false" /></label>`,
+    hint,
+    okText,
+    read: () => {
+      const el = $('#appModalInput');
+      const v = (el.value || '').trim();
+      if (!v) {
+        el.classList.add('is-err');
+        el.focus();
+        setTimeout(() => el.classList.remove('is-err'), 900);
+        return null;
+      }
+      return v;
+    },
+  });
+  return typeof r === 'string' ? r : null;
+}
+
 function navRow({ type, id, label, count, icon, hue, active, editable }) {
   const ico = ICONS[icon] || ICONS.folder;
   if (editable) {
@@ -467,6 +611,7 @@ function emptyDraft() {
     status: 'active',
     pinned: 0,
     tags: [],
+    source_url: '',
     word_count: 0,
     created_at: null,
     updated_at: null,
@@ -475,6 +620,24 @@ function emptyDraft() {
 
 function metaItem(label, value) {
   return `<div class="meta-item"><span>${label}</span><b>${esc(value)}</b></div>`;
+}
+
+/* 原文链接：只显示 host+path，太长就截断，完整地址放 title/href */
+function urlLabel(url) {
+  try {
+    const u = new URL(url);
+    const s = u.host.replace(/^www\./, '') + u.pathname.replace(/\/+$/, '') + (u.search ? u.search : '');
+    return s.length > 42 ? `${s.slice(0, 41)}…` : s;
+  } catch {
+    return url;
+  }
+}
+
+function metaLink(url) {
+  if (!url) {
+    return `<div class="meta-item"><span>原文</span><b class="meta-none">未添加</b></div>`;
+  }
+  return `<div class="meta-item"><span>原文</span><b><a class="meta-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}"><span>${esc(urlLabel(url))}</span>${ICON_EXT}</a></b></div>`;
 }
 
 function readHTML(n) {
@@ -498,6 +661,8 @@ function readHTML(n) {
     </div>
 
     <div class="read-body">
+      <aside class="toc" id="toc" hidden></aside>
+
       <div class="read-main">
         <div class="detail-head">
           <div class="detail-ico">${ICONS[cat?.icon] || ICONS.file}</div>
@@ -511,7 +676,7 @@ function readHTML(n) {
         <div class="meta-row">
           ${metaItem('分类', cat ? cat.name : '未分类')}
           ${metaItem('类型', KIND_LABEL[n.kind] || '文档')}
-          ${metaItem('状态', STATUS_LABEL[n.status] || '正式')}
+          ${metaLink(n.source_url)}
           ${metaItem('字数', fmtNum(words))}
           ${metaItem('阅读', `${mins} 分钟`)}
           ${metaItem('更新', dateShort(n.updated_at))}
@@ -519,8 +684,6 @@ function readHTML(n) {
 
         <article class="md" id="noteArticle">${md(n.content)}</article>
       </div>
-
-      <aside class="toc" id="toc" hidden></aside>
     </div>
   </div>`;
 }
@@ -615,6 +778,11 @@ function editorHTML(d) {
       <label>状态<select id="noteStatus">${statusOpts}</select></label>
     </div>
 
+    <label class="link-field">
+      <span>原文链接<em>原始文章或仓库地址，留空则不显示</em></span>
+      <input id="noteUrl" type="text" spellcheck="false" placeholder="https://github.com/owner/repo" />
+    </label>
+
     <div class="tag-picker" id="tagPicker"></div>
 
     <div class="ed-bar">
@@ -645,6 +813,7 @@ function afterEditorRender() {
   $('#noteCat').value = d.category_id || '';
   $('#noteKind').value = d.kind || 'doc';
   $('#noteStatus').value = d.status || 'active';
+  $('#noteUrl').value = d.source_url || '';
   $('#noteContent').value = d.content || '';
   $('#noteMeta').textContent = d.id
     ? `创建于 ${dateFull(d.created_at)} · 更新于 ${dateFull(d.updated_at)}`
@@ -741,6 +910,12 @@ function cancelEdit() {
 async function saveNote() {
   const d = state.draft;
   if (!d) return;
+  const sourceUrl = normalizeUrl($('#noteUrl').value);
+  if (sourceUrl === null) {
+    toast('原文链接格式不对，填 http(s) 地址或域名即可', true);
+    $('#noteUrl').focus();
+    return;
+  }
   const payload = {
     title: $('#noteTitle').value.trim() || '无标题笔记',
     content: $('#noteContent').value,
@@ -749,6 +924,7 @@ async function saveNote() {
     status: $('#noteStatus').value,
     pinned: d.pinned ? 1 : 0,
     tags: d.tags,
+    source_url: sourceUrl,
   };
   const btn = $('[data-act="save"]');
   if (btn) {
@@ -776,7 +952,14 @@ async function saveNote() {
 async function deleteNote() {
   const id = state.route === 'edit' ? state.draft?.id : state.currentId;
   if (!id) return;
-  if (!confirm('删除这篇笔记？该操作不可撤销。')) return;
+  const note = noteById(id);
+  const ok = await askConfirm({
+    title: '删除这篇笔记？',
+    message: `《${note?.title || '无标题笔记'}》删除后不可恢复。`,
+    hint: '该操作不可撤销',
+    okText: '删除',
+  });
+  if (!ok) return;
   try {
     await api(`/notes/${id}`, { method: 'DELETE' });
     state.draft = null;
@@ -968,15 +1151,22 @@ async function cycleIcon(id) {
 
 async function addItem(kind, groupId) {
   const label = kind === 'tag' ? '标签' : '分类';
-  const name = prompt(`新${label}名称`, kind === 'tag' ? '新标签' : '新分类');
-  if (!name || !name.trim()) return;
+  const name = await askText({
+    title: `新建${label}`,
+    label: `${label}名称`,
+    value: kind === 'tag' ? '新标签' : '新分类',
+    placeholder: `给这个${label}起个名字`,
+    hint: kind === 'tag' ? '标签可以挂到多篇笔记上' : '分类只属于一个分组',
+    okText: '创建',
+  });
+  if (!name) return;
   try {
     if (kind === 'tag') {
-      await api('/tags', { method: 'POST', body: { name: name.trim(), hue: Math.floor(Math.random() * 360) } });
+      await api('/tags', { method: 'POST', body: { name, hue: Math.floor(Math.random() * 360) } });
     } else {
       await api('/categories', {
         method: 'POST',
-        body: { name: name.trim(), group_id: groupId, icon: 'folder' },
+        body: { name, group_id: groupId, icon: 'folder' },
       });
     }
     await loadData();
@@ -988,11 +1178,15 @@ async function addItem(kind, groupId) {
 async function removeItem(type, id) {
   const target = type === 'tag' ? state.tags.find((t) => t.id === id) : state.categories.find((c) => c.id === id);
   if (!target) return;
-  const tip =
-    type === 'tag'
-      ? `删除标签「${target.name}」？它会被从所有笔记上移除。`
-      : `删除分类「${target.name}」？其中的笔记会变成「未分类」。`;
-  if (!confirm(tip)) return;
+  const ok = await askConfirm({
+    title: type === 'tag' ? '删除这个标签？' : '删除这个分类？',
+    message:
+      type === 'tag'
+        ? `标签「${target.name}」会被从所有笔记上移除，笔记本身不受影响。`
+        : `分类「${target.name}」会被删除，里面的笔记会变成「未分类」。`,
+    okText: '删除',
+  });
+  if (!ok) return;
   try {
     await api(`/${type === 'tag' ? 'tags' : 'categories'}/${id}`, { method: 'DELETE' });
     await loadData();
@@ -1011,12 +1205,18 @@ function updateUserChrome() {
   if (session) session.textContent = state.user || '—';
 }
 
-function leaveEditOk() {
+async function leaveEditOk() {
   if (state.route !== 'edit') return true;
   const title = ($('#noteTitle')?.value || '').trim();
   const body = ($('#noteContent')?.value || '').trim();
   if (!title && !body) return true;
-  return confirm('正在编辑，离开会丢失未保存的修改，继续？');
+  return await askConfirm({
+    title: '离开编辑？',
+    message: '这篇笔记还没保存，离开会丢失刚才的修改。',
+    hint: '可以先点「取消」回去保存',
+    okText: '离开',
+    danger: false,
+  });
 }
 
 async function loadMcpInfo() {
@@ -1049,7 +1249,12 @@ async function copyMcpUrl() {
 }
 
 async function rotateMcpKey() {
-  if (!confirm('重新生成后，之前添加过的客户端会立即失效，需要改用新地址。继续？')) return;
+  const ok = await askConfirm({
+    title: '重新生成 MCP 地址？',
+    message: '生成后，之前添加过的客户端会立即失效，需要改用新地址重新配置。',
+    okText: '重新生成',
+  });
+  if (!ok) return;
   try {
     const res = await api('/settings/mcp-key', { method: 'POST' });
     $('#mcpUrl').value = res.mcp_url || '';
@@ -1060,8 +1265,8 @@ async function rotateMcpKey() {
   }
 }
 
-function openSettings() {
-  if (!leaveEditOk()) return;
+async function openSettings() {
+  if (!(await leaveEditOk())) return;
   state.route = 'settings';
   state.draft = null;
   $('#setUser').value = state.user || '';
@@ -1161,10 +1366,10 @@ function bindEvents() {
   });
 
   // 导航点击（只读态：切换分类）
-  $('#navBody').addEventListener('click', (e) => {
+  $('#navBody').addEventListener('click', async (e) => {
     const navBtn = e.target.closest('[data-nav]');
     if (!navBtn) return;
-    if (!leaveEditOk()) return;
+    if (!(await leaveEditOk())) return;
     state.nav = { type: navBtn.dataset.nav, id: navBtn.dataset.id || null };
     state.route = 'list';
     state.currentId = null;
@@ -1175,7 +1380,29 @@ function bindEvents() {
 
   // 编辑导航弹框
   $('#editNavBtn').addEventListener('click', openNavEditor);
-  $('#navModal').addEventListener('click', (e) => {
+
+  // 通用确认 / 输入弹框
+  $('#appModal').addEventListener('click', (e) => {
+    if (e.target.closest('[data-app-close]') || e.target.closest('[data-app-cancel]')) {
+      closeAppModal(null);
+      return;
+    }
+    if (e.target.closest('[data-app-ok]')) submitAppModal();
+  });
+  $('#appModal').addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeAppModal(null);
+      return;
+    }
+    if (e.key === 'Enter' && e.target.tagName !== 'TEXTAREA') {
+      e.preventDefault();
+      e.stopPropagation();
+      submitAppModal();
+    }
+  });
+  $('#navModal').addEventListener('click', async (e) => {
     if (e.target.closest('[data-modal-close]')) {
       closeNavEditor();
       return;
@@ -1184,11 +1411,20 @@ function bindEvents() {
     if (addBtn) {
       const kind = addBtn.dataset.add;
       if (kind === 'group') {
-        const name = prompt('新分组名称', '新分组');
-        if (name && name.trim()) {
-          api('/groups', { method: 'POST', body: { name: name.trim(), kind: 'category' } })
-            .then(loadData)
-            .catch((err) => err.message !== 'unauthorized' && toast(err.message, true));
+        const name = await askText({
+          title: '新建分组',
+          label: '分组名称',
+          value: '新分组',
+          hint: '分组用来归拢左侧导航里的分类',
+          okText: '创建',
+        });
+        if (name) {
+          try {
+            await api('/groups', { method: 'POST', body: { name, kind: 'category' } });
+            await loadData();
+          } catch (err) {
+            if (err.message !== 'unauthorized') toast(err.message, true);
+          }
         }
         return;
       }
@@ -1200,11 +1436,19 @@ function bindEvents() {
     if (groupDel) {
       const id = groupDel.dataset.groupDel;
       const g = state.groups.find((x) => x.id === id);
-      if (confirm(`删除分组「${g?.name || ''}」？组内分类会一并删除，笔记变为未分类。`)) {
-        api(`/groups/${id}`, { method: 'DELETE' })
-          .then(loadData)
-          .then(() => toast('分组已删除'))
-          .catch((err) => err.message !== 'unauthorized' && toast(err.message, true));
+      const okDelete = await askConfirm({
+        title: '删除这个分组？',
+        message: `分组「${g?.name || ''}」里的分类会一并删除，相关笔记会变成「未分类」。`,
+        okText: '删除',
+      });
+      if (okDelete) {
+        try {
+          await api(`/groups/${id}`, { method: 'DELETE' });
+          await loadData();
+          toast('分组已删除');
+        } catch (err) {
+          if (err.message !== 'unauthorized') toast(err.message, true);
+        }
       }
       return;
     }
@@ -1315,12 +1559,18 @@ function bindEvents() {
     if (chip) {
       if (!state.draft) return;
       if (chip.dataset.pick === '__new') {
-        const name = prompt('新标签名称');
-        if (!name || !name.trim()) return;
+        const name = await askText({
+          title: '新建标签',
+          label: '标签名称',
+          placeholder: '比如 GitHub、RAG、架构',
+          hint: '建好会自动勾选到这篇笔记上',
+          okText: '创建',
+        });
+        if (!name) return;
         try {
           const { tag } = await api('/tags', {
             method: 'POST',
-            body: { name: name.trim(), hue: Math.floor(Math.random() * 360) },
+            body: { name, hue: Math.floor(Math.random() * 360) },
           });
           state.tags.push(tag);
           state.draft.tags.push(tag.id);
@@ -1357,6 +1607,7 @@ function bindEvents() {
 
   // 快捷键
   document.addEventListener('keydown', (e) => {
+    if (appModalOpen()) return; // 弹框自己处理 Esc / Enter
     const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '');
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
       if (state.route === 'edit') {

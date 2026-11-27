@@ -199,6 +199,32 @@
     </main>
   </div>
 
+  <!-- 通用确认 / 输入弹框（替代浏览器 confirm / prompt） -->
+  <div class="modal" id="appModal" hidden>
+    <div class="modal-mask" data-app-close></div>
+    <div class="modal-card sm" role="dialog" aria-modal="true" aria-labelledby="appModalTitle" tabindex="-1">
+      <div class="modal-head">
+        <div class="modal-titles">
+          <h2 id="appModalTitle">提示</h2>
+          <p id="appModalDesc" hidden></p>
+        </div>
+        <button class="modal-x" data-app-close title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body" id="appModalBody"></div>
+
+      <div class="modal-foot">
+        <span class="modal-hint" id="appModalHint"></span>
+        <div class="app-modal-btns">
+          <button class="btn-ghost" id="appModalCancel" data-app-cancel>取消</button>
+          <button class="btn-dark" id="appModalOk" data-app-ok>确定</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- 编辑导航弹框 -->
   <div class="modal" id="navModal" hidden>
     <div class="modal-mask" data-modal-close></div>

@@ -66,7 +66,7 @@ https://<你的域名>/mcp?key=<自动生成的密钥>
 
 | 工具 | 作用 |
 | --- | --- |
-| `create_note` | 写一篇笔记：`title`、`content`（Markdown）、`category`、`tags[]`、`kind`、`status`、`pinned`、`source_url`。分类和标签不存在会自动创建 |
+| `create_note` | 写一篇笔记：`title`、`content`（Markdown）、`category`、`tags[]`、`kind`、`status`、`pinned`、`source_url`（原文 / 仓库链接，显示在详情页「原文」一栏）。分类和标签不存在会自动创建 |
 | `search_notes` | 按关键词 / 分类查已有笔记，返回 id 与摘要 |
 | `get_note` | 按 id 读完整正文 |
 | `update_note` | 改标题 / 正文 / 分类 / 标签 / 状态 |
