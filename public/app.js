@@ -86,6 +86,42 @@ const state = {
   user: 'admin',
 };
 
+/* -------------------------------- 字号控件 -------------------------------- */
+/* 平时收起，只露一个三角；点开才显示卡片和滑块。展开状态记忆在 localStorage */
+const FS_KEY = 'notes.fontScale';
+const FS_OPEN_KEY = 'notes.fontCtlOpen';
+const FS_MIN = 85;
+const FS_MAX = 135;
+
+function readFontScale() {
+  const n = Number(localStorage.getItem(FS_KEY));
+  if (!Number.isFinite(n) || !n) return 100;
+  return Math.min(FS_MAX, Math.max(FS_MIN, Math.round(n)));
+}
+
+function setFontScale(pct, persist = true) {
+  const v = Math.min(FS_MAX, Math.max(FS_MIN, Math.round(pct)));
+  document.documentElement.style.setProperty('--fs', String(v / 100));
+  const input = $('#fontScale');
+  const out = $('#fontScaleVal');
+  if (input) {
+    input.value = String(v);
+    // 滑块已填充的轨道：0% 对应 FS_MIN，100% 对应 FS_MAX
+    input.style.setProperty('--p', `${((v - FS_MIN) / (FS_MAX - FS_MIN)) * 100}%`);
+  }
+  if (out) out.textContent = `${v}%`;
+  if (persist) localStorage.setItem(FS_KEY, String(v));
+}
+
+function setFontCtlOpen(open, persist = true) {
+  const ctl = $('#fontCtl');
+  const btn = $('#fontCtlToggle');
+  if (!ctl) return;
+  ctl.dataset.open = open ? 'true' : 'false';
+  if (btn) btn.setAttribute('aria-expanded', String(!!open));
+  if (persist) localStorage.setItem(FS_OPEN_KEY, open ? '1' : '0');
+}
+
 /* --------------------------------- 请求 ---------------------------------- */
 async function api(path, { method = 'GET', body } = {}) {
   const res = await fetch('/api' + path, {
@@ -622,22 +658,12 @@ function metaItem(label, value) {
   return `<div class="meta-item"><span>${label}</span><b>${esc(value)}</b></div>`;
 }
 
-/* 原文链接：只显示 host+path，太长就截断，完整地址放 title/href */
-function urlLabel(url) {
-  try {
-    const u = new URL(url);
-    const s = u.host.replace(/^www\./, '') + u.pathname.replace(/\/+$/, '') + (u.search ? u.search : '');
-    return s.length > 42 ? `${s.slice(0, 41)}…` : s;
-  } catch {
-    return url;
-  }
-}
-
+/* 原文：不铺全链接，只给一个短文字 + 外链图标，真实地址放 href/title */
 function metaLink(url) {
   if (!url) {
     return `<div class="meta-item"><span>原文</span><b class="meta-none">未添加</b></div>`;
   }
-  return `<div class="meta-item"><span>原文</span><b><a class="meta-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}"><span>${esc(urlLabel(url))}</span>${ICON_EXT}</a></b></div>`;
+  return `<div class="meta-item"><span>原文</span><b><a class="meta-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}"><span>打开链接</span>${ICON_EXT}</a></b></div>`;
 }
 
 function readHTML(n) {
@@ -1528,6 +1554,24 @@ function bindEvents() {
     searchTimer = setTimeout(renderGrid, 120);
   });
 
+  // 全页面字号：三角展开/收起 + 滑块
+  const fsToggle = $('#fontCtlToggle');
+  if (fsToggle) {
+    fsToggle.addEventListener('click', () => {
+      const open = $('#fontCtl').dataset.open !== 'true';
+      setFontCtlOpen(open);
+      if (open) $('#fontScale').focus();
+    });
+  }
+  const fsInput = $('#fontScale');
+  if (fsInput) {
+    fsInput.addEventListener('input', (e) => setFontScale(Number(e.target.value)));
+    // 双击复位
+    fsInput.addEventListener('dblclick', () => setFontScale(100));
+  }
+  const fsVal = $('#fontScaleVal');
+  if (fsVal) fsVal.addEventListener('dblclick', () => setFontScale(100));
+
   // 设置页
   $('#settingsBtn').addEventListener('click', openSettings);
   $('#settingsBack').addEventListener('click', closeSettings);
@@ -1643,6 +1687,8 @@ function bindEvents() {
 
 /* --------------------------------- 启动 ---------------------------------- */
 async function boot() {
+  setFontScale(readFontScale(), false);
+  setFontCtlOpen(localStorage.getItem(FS_OPEN_KEY) === '1', false);
   bindEvents();
   try {
     const me = await api('/me');
