@@ -122,13 +122,26 @@ https://raw.githubusercontent.com/adaier1/notesWorkers/main/skill/notes-mcp/INST
 
 **方式 1：手动拷贝**
 
-装到本机（用户级技能，所有工作区可用）：
+技能不绑定某个 agent —— 装到你所用的 agent 认识的 skills 目录即可（用户级 = 所有项目可用）：
 
 ```bash
-cp -r skill/notes-mcp ~/.workbuddy/skills/
+# 按你用的 agent 选一个目录；下面以 WorkBuddy 为例，其他见表格
+cp -r skill/notes-mcp ~/.workbuddy/skills/          # WorkBuddy
+# cp -r skill/notes-mcp ~/.claude/skills/           # Claude Code
+# cp -r skill/notes-mcp ~/agent-skills/             # 没有 skills 机制的 agent（见 INSTALL.md §6）
+
 # 端到端自检（握手 + 五个工具 + 只读调用）：
 NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts/health-check.sh
 ```
+
+| 运行环境 | 用户级目录 | 项目级目录 |
+| --- | --- | --- |
+| WorkBuddy | `~/.workbuddy/skills/` | `<仓库>/.workbuddy/skills/` |
+| Claude Code | `~/.claude/skills/` | `<仓库>/.claude/skills/` |
+| 其他支持 skills 的 agent | 它文档里的 skills 目录 | 它文档里的项目级目录 |
+| 不支持 skills 目录 | `~/agent-skills/` | `<仓库>/.agent-skills/` |
+
+技能目录内部结构是固定的（`SKILL.md` + `references/` + `scripts/` + `config/`），变的只是它放在谁家目录下。完整判定规则见 `skill/notes-mcp/INSTALL.md`。
 
 装好后除了「把这个仓库整理成笔记」，还可以说「我之前存过 markitdown 吗」「给那篇补上新版本特性」「有没有重复的」「帮我整理下标签」。仓库里的这份是源文件，改过之后记得重跑一次安装（方式 0 或方式 1）才会同步到本机。
 

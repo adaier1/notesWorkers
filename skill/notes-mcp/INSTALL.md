@@ -1,9 +1,9 @@
 # notes-mcp 安装说明（给 agent 看的）
 
-这份文档写给 agent：用户把本文件丢给你，照着做就能装完。全程不需要用户手动敲命令。
+这份文档写给 agent：用户把本文件丢给你，照做就能装完，全程不需要用户手动敲命令。
 
-- 目标：把 `notes-mcp`（2.0）装到本机用户级技能目录，所有工作区可用。
-- 安装位置：`~/.workbuddy/skills/notes-mcp/`（Windows：`C:\Users\<用户名>\.workbuddy\skills\notes-mcp\`）。
+- 目标：把 `notes-mcp`（2.0）装成这台机器上可复用的技能。
+- **不绑定某个 agent**：一个技能就是「一个含 `SKILL.md` 的目录 + 同级 `references/` `scripts/` `config/`」。装到哪个父目录，取决于你（agent）自己是谁 —— 见第 1 节，别照抄本文档里的示例路径。
 - 源仓库：`https://github.com/adaier1/notesWorkers`，技能在 `skill/notes-mcp/`。
 
 ## 0. 2.0 装了什么
@@ -30,22 +30,45 @@ config/
   aliases.example.json         标签同义词
 ```
 
-## 1. 看是否已装
+目录内部结构是固定的（`SKILL.md` 用 `references/xxx.md`、`scripts/xxx.sh` 这类相对路径引用），但**放它的父目录不是固定的**。
+
+## 1. 先确定装到哪
+
+判定顺序，从 1 往下走：
+
+1. **你知道自己支持 skills / 插件机制** → 用你自己那套目录（你的文档、设置页或启动参数里写的那个）。
+2. **不确定** → 看下表挑一行。
+3. **你的 agent 根本没有「技能目录」这个概念** → 用最后两行之一，并按第 6 节的降级方式加载。
+
+| 运行环境 | 用户级（所有项目可用，推荐） | 项目级（只在当前仓库生效） |
+| --- | --- | --- |
+| WorkBuddy | `~/.workbuddy/skills/notes-mcp/` | `<仓库>/.workbuddy/skills/notes-mcp/` |
+| Claude Code | `~/.claude/skills/notes-mcp/` | `<仓库>/.claude/skills/notes-mcp/` |
+| 其他支持 skills 的 agent | 它文档里的 skills 目录 + `/notes-mcp/` | 它文档里的项目级目录 + `/notes-mcp/` |
+| 不支持 skills 目录 | `~/agent-skills/notes-mcp/` | `<仓库>/.agent-skills/notes-mcp/` |
+
+- 上表是**常见约定，不是标准**。你的运行环境另有规定时，以它为准。
+- Windows 下 `~` = `C:\Users\<用户名>`；PowerShell 里用 `$env:USERPROFILE`。
+- 用户级 vs 项目级：用户级跟着人走，所有项目都能用；项目级只在这个仓库的会话里生效，适合团队共享（要提交进仓库）。
+- 后面所有命令里的 `DEST` 都是**占位符**，替换成你这里选定的目录。
+
+## 2. 看是否已装
 
 ```bash
-ls ~/.workbuddy/skills/notes-mcp/SKILL.md
+DEST=<第 1 步选定的目录>
+ls "$DEST/SKILL.md"
 ```
 
-- 存在：问用户「覆盖更新 / 跳过」。覆盖前先备份整个目录（`mv notes-mcp notes-mcp.bak-$(date +%Y%m%d)`），不要直接删 —— 用户可能在里面改过分类规则。
+- 存在：问用户「覆盖更新 / 跳过」。覆盖前先备份整个目录（`mv "$DEST" "$DEST.bak-$(date +%Y%m%d)"`），不要直接删 —— 用户可能在里面改过分类规则。
 - 不存在：直接装。
 
-## 2. 下载
+## 3. 下载
 
-**bash / Git Bash**
+**bash / Git Bash**（`DEST` 换成实际路径）
 
 ```bash
 BASE=https://raw.githubusercontent.com/adaier1/notesWorkers/main/skill/notes-mcp
-DEST=~/.workbuddy/skills/notes-mcp
+DEST=~/.workbuddy/skills/notes-mcp        # ← 占位符，改成第 1 步选定的目录
 
 FILES="SKILL.md \
 references/mcp-tools.md \
@@ -75,11 +98,11 @@ chmod +x "$DEST/scripts/"*.sh 2>/dev/null || true
 echo "fail=$fail"
 ```
 
-**PowerShell**
+**PowerShell**（`$dest` 换成实际路径）
 
 ```powershell
 $base = 'https://raw.githubusercontent.com/adaier1/notesWorkers/main/skill/notes-mcp'
-$dest = Join-Path $env:USERPROFILE '.workbuddy\skills\notes-mcp'
+$dest = Join-Path $env:USERPROFILE '.workbuddy\skills\notes-mcp'   # ← 占位符，改成第 1 步选定的目录
 $files = @(
   'SKILL.md',
   'references/mcp-tools.md', 'references/note-templates.md', 'references/category-rules.md',
@@ -100,10 +123,10 @@ Write-Output "fail=$fail"
 
 某个文件 404 时不要猜路径，把文件名报给用户 —— 通常是分支不是 `main`，或技能目录改过名。
 
-## 3. 校验
+## 4. 校验
 
 ```bash
-DEST=~/.workbuddy/skills/notes-mcp
+DEST=<第 1 步选定的目录>
 find "$DEST" -type f | wc -l          # 应为 14（不含 INSTALL.md 时 13）
 head -4 "$DEST/SKILL.md"              # 应看到 name: notes-mcp 与 description
 grep -c '^## ' "$DEST/SKILL.md"       # 应 ≥ 5，太少说明下到了 404 页面
@@ -116,12 +139,12 @@ grep -c '^## ' "$DEST/SKILL.md"       # 应 ≥ 5，太少说明下到了 404 �
 - 每个文件大小都不为 0；没有多出来的 `*.html`、`*.txt`。
 - 可选：`python "$DEST/scripts/validate-note.py" - <<< '{}'` 应报「缺 title」，说明脚本能跑。
 
-## 4. 连笔记库（可选）
+## 5. 连笔记库（可选）
 
 技能装好只代表 agent 知道怎么写，写库还得连上 MCP。向用户要那条带密钥的地址（应用里「设置 → MCP 服务」复制）：
 
 ```bash
-NOTES_MCP_URL='https://<域名>/mcp?key=<密钥>' bash ~/.workbuddy/skills/notes-mcp/scripts/health-check.sh
+NOTES_MCP_URL='https://<域名>/mcp?key=<密钥>' bash "<DEST>/scripts/health-check.sh"
 ```
 
 - 退出码 `0`，三段都打勾（握手 / 五个工具 / 只读调用）：通了，可以写。
@@ -130,12 +153,21 @@ NOTES_MCP_URL='https://<域名>/mcp?key=<密钥>' bash ~/.workbuddy/skills/notes
 
 用户暂时不给地址也行，跳过这步，等真要写笔记时再连。
 
-## 5. 收尾
+## 6. 没有「技能目录」机制的 agent 怎么办
 
-两三行，别贴日志：
+技能本质是**一段按需加载的说明 + 若干参考文档**，不依赖任何专有机制。降级做法：
 
-> 已装 notes-mcp 2.0 到 `~/.workbuddy/skills/notes-mcp/`（14 个文件校验通过）；MCP 连通性检查通过（或：未提供地址，暂未检查）。
-> 除了「记一下这个链接」，现在还支持查笔记、补全旧笔记、查重、整理标签、批量导入。需要重启会话才会加载新技能。
+1. 按第 1 节最后一行把目录放到 `~/agent-skills/notes-mcp/`（或 `<仓库>/.agent-skills/notes-mcp/`）。
+2. 把 `SKILL.md` 的正文接进你的常驻上下文载体 —— 例如 `AGENTS.md` / `CLAUDE.md` / 规则文件 / 自定义系统提示，并在开头写一句「技能包位于 `<绝对路径>`，其中 `references/xxx.md`、`scripts/xxx.sh` 按该目录解析」。
+3. 因为 `SKILL.md` 里引用的是相对路径，接进去时**必须补上这个绝对路径前缀**，否则读不到参考文档。
+4. 代价：不会按需加载，会一直占上下文。可只接「铁律 + 主流程 + 意图分流」三段，其余留在文件里按需读。
+
+## 7. 收尾
+
+两三行，别贴日志，**必须写清实际装到了哪个路径**（别只说「装好了」）：
+
+> 已装 notes-mcp 2.0 到 `<实际路径>`（14 个文件校验通过）；MCP 连通性检查通过（或：未提供地址，暂未检查）。
+> 除了「记一下这个链接」，现在还支持查笔记、补全旧笔记、查重、整理标签、批量导入。需要重启会话 / 重新加载技能才会生效。
 
 ## 升级到 2.0 的注意点
 
@@ -146,7 +178,8 @@ NOTES_MCP_URL='https://<域名>/mcp?key=<密钥>' bash ~/.workbuddy/skills/notes
 ## 卸载
 
 ```bash
-rm -rf ~/.workbuddy/skills/notes-mcp
+DEST=<当初装的那个目录>
+rm -rf "$DEST"
 ```
 
 不影响笔记库本身，数据都在 Cloudflare D1 里。
