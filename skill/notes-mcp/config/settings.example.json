@@ -4,7 +4,7 @@
   "defaults": {
     "kind": "clip",
     "status": "active",
-    "category": "未分类",
+    "category": null,
     "tags": []
   },
   "limits": {

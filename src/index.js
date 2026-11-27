@@ -742,7 +742,11 @@ const MCP_TOOLS = [
       properties: {
         title: { type: 'string', description: '笔记标题，例如仓库名或文章标题' },
         content: { type: 'string', description: 'Markdown 正文' },
-        category: { type: 'string', description: '分类名，如「开源项目」「阅读摘录」' },
+        category: {
+          type: 'string',
+          description:
+            '分类名，如「开源项目」「阅读摘录」。不传 = 落在侧栏虚拟的「未分类」入口（推荐默认）。不要传「未分类」——它会被当成普通分类自动创建，笔记进不了那个虚拟入口。',
+        },
         tags: { type: 'array', items: { type: 'string' }, description: '标签名数组，如 ["GitHub","工具"]' },
         kind: {
           type: 'string',
@@ -793,7 +797,7 @@ const MCP_TOOLS = [
         id: { type: 'string', description: '笔记 id' },
         title: { type: 'string' },
         content: { type: 'string', description: '完整的新正文（Markdown）' },
-        category: { type: 'string', description: '分类名' },
+        category: { type: 'string', description: '分类名；不传 = 保持原值，传空字符串 = 移回「未分类」' },
         tags: { type: 'array', items: { type: 'string' }, description: '标签名数组（会整体替换）' },
         kind: { type: 'string', enum: ['doc', 'code', 'idea', 'todo', 'clip'] },
         status: { type: 'string', enum: ['active', 'draft', 'archived'] },
@@ -912,7 +916,9 @@ async function mcpCallTool(id, params, env) {
 /* ------------------------------- MCP 工具实现 ----------------------------- */
 async function resolveCategory(env, name) {
   const clean = String(name || '').trim().slice(0, 40);
-  if (!clean) return null;
+  // 「未分类」是前端按 category_id IS NULL 算出来的虚拟入口，不是 categories 表里的一行。
+  // 传这个名字一律按「不分类」处理，否则会建出一个同名真实分类，侧栏「未分类」永远是 0。
+  if (!clean || clean === '未分类' || clean.toLowerCase() === 'uncategorized') return null;
   const found = await env.DB.prepare('SELECT * FROM categories WHERE lower(name) = lower(?)').bind(clean).first();
   if (found) return found;
 
