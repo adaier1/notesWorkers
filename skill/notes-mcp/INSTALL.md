@@ -141,7 +141,7 @@ NOTES_MCP_URL='https://<域名>/mcp?key=<密钥>' bash ~/.workbuddy/skills/notes
 
 - 1.x 只有 4 个文件，2.0 是 14 个（含 INSTALL.md）。**整目录替换**，不要只覆盖 `SKILL.md` —— 新 SKILL.md 会引用新增的 references，缺文件就会在运行时抓瞎。
 - 用户自己改过 `references/category-rules.md` 或 `config/aliases.example.json` 的，覆盖前先 `diff` 一下，把自定义内容抄回来。
-- 装完提示用户：2.0 的默认分类体系和 1.x 一致（开源项目 / 技术笔记 / 阅读摘录 / 项目文档 / 想法与灵感），已有笔记不需要迁移。
+- 装完提示用户：**新笔记默认一律落在「未分类」**，不会自动分类；只有用户明确要求时才归到具体分类（开源项目 / 技术笔记 / 阅读摘录 / 项目文档 / 想法与灵感）。已有笔记不需要迁移。
 
 ## 卸载
 

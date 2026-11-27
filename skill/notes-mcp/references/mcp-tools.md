@@ -38,7 +38,7 @@ https://<你的域名>/mcp?key=<密钥>
 | --- | --- | --- | --- |
 | `title` | string | 是 | 去掉首尾空白后必须非空，**截断到 200 字符** |
 | `content` | string | 是 | 去空白后必须非空；**Markdown 正文，会 trim 首尾** |
-| `category` | string | 否 | 按名字忽略大小写匹配，找不到**自动创建**；名字截断 40 字符；新分类挂到第一个 category 分组下（MCP 不能指定分组） |
+| `category` | string | 否 | 按名字忽略大小写匹配，找不到**自动创建**；名字截断 40 字符；新分类挂到第一个 category 分组下（MCP 不能指定分组）。**本技能默认传 `未分类`，只有用户明确要求分类时才传具体分类名** |
 | `tags` | string[] | 否 | 每个名字去掉开头的 `#`、截断 30 字符；**最多取前 12 个**；不存在自动创建；大小写不敏感去重 |
 | `kind` | enum | 否 | `doc`(默认) / `code` / `idea` / `todo` / `clip`。⚠️ 不传会变成 `doc` |
 | `status` | enum | 否 | `active`(默认) / `draft` / `archived` |
@@ -50,7 +50,7 @@ https://<你的域名>/mcp?key=<密钥>
 ```
 已写入笔记《microsoft/markitdown —— 把文档转成 Markdown 的 Python 工具》
 id：07a7d9b6-…
-分类：开源项目
+分类：未分类
 标签：3 个
 原文：https://github.com/microsoft/markitdown
 字数：139
