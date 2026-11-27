@@ -161,14 +161,12 @@ function renderHead() {
   $('#crumb').textContent = crumb;
   $('#crumb').title = crumb;
 
-  const btn = $('#editNavBtn');
-  btn.textContent = state.editNav ? '完成编辑' : '编辑导航';
-  btn.classList.toggle('is-editing', state.editNav);
   $('#settingsBtn').classList.toggle('is-active', state.route === 'settings');
 }
 
 /* --------------------------------- 导航 ---------------------------------- */
-function renderNav() {
+/* editing = true 时输出可编辑的弹框内容，false 时输出侧边栏只读导航 */
+function navHTML(editing) {
   const total = state.notes.length;
   const uncat = state.notes.filter((n) => !n.category_id).length;
   let html = '';
@@ -179,20 +177,24 @@ function renderNav() {
     const items = isTagGroup ? state.tags : state.categories.filter((c) => c.group_id === g.id);
     html += '<div class="nav-group">';
 
-    if (state.editNav) {
+    if (editing) {
       html += `<div class="nav-group-head">
           <input class="nav-group-title-input" data-group-name="${g.id}" value="${esc(g.name)}" />
-          <button class="mini-btn danger" data-group-del="${g.id}" title="删除分组">✕</button>
+          <button class="mini-btn danger" data-group-del="${g.id}" title="删除分组">${ICON_X}</button>
         </div>`;
     } else {
       html += `<div class="nav-group-head"><span class="nav-group-title">${esc(g.name)}</span></div>`;
     }
 
-    // 第一个分类分组前插入虚拟项
-    if (!isTagGroup && !virtualDone) {
+    // 第一个分类分组前插入虚拟项（只在侧边栏显示）
+    if (!editing && !isTagGroup && !virtualDone) {
       virtualDone = true;
       html += navRow({ type: 'all', label: '全部笔记', count: total, icon: 'grid', active: state.nav.type === 'all' });
       html += navRow({ type: 'uncat', label: '未分类', count: uncat, icon: 'inbox', active: state.nav.type === 'uncat' });
+    }
+
+    if (editing && !items.length) {
+      html += `<div class="nav-empty">还没有${isTagGroup ? '标签' : '分类'}</div>`;
     }
 
     items.forEach((item) => {
@@ -200,7 +202,7 @@ function renderNav() {
         ? state.notes.filter((n) => (n.tags || []).includes(item.id)).length
         : state.notes.filter((n) => n.category_id === item.id).length;
       if (isTagGroup) {
-        html += navTagRow(item, count);
+        html += navTagRow(item, count, editing);
       } else {
         html += navRow({
           type: 'cat',
@@ -210,12 +212,12 @@ function renderNav() {
           icon: item.icon,
           hue: ICON_HUE[item.icon] ?? 262,
           active: state.nav.type === 'cat' && state.nav.id === item.id,
-          editable: true,
+          editable: editing,
         });
       }
     });
 
-    if (state.editNav) {
+    if (editing) {
       html += `<button class="nav-add" data-add="${isTagGroup ? 'tag' : 'cat'}" data-group="${g.id}">＋ 新增${isTagGroup ? '标签' : '分类'}</button>`;
     } else if (!items.length && (isTagGroup || virtualDone)) {
       html += `<div class="nav-empty">还没有${isTagGroup ? '标签' : '分类'}，点「编辑导航」添加</div>`;
@@ -223,19 +225,54 @@ function renderNav() {
     html += '</div>';
   });
 
-  if (state.editNav) {
-    html += '<button class="nav-add" data-add="group" style="margin-top:10px">＋ 新增分组</button>';
+  if (editing) {
+    html += '<button class="nav-add nav-add-group" data-add="group">＋ 新增分组</button>';
   }
 
-  $('#navBody').innerHTML = html;
+  return html;
+}
+
+function renderNav() {
+  $('#navBody').innerHTML = navHTML(false);
+  renderNavEditor();
+}
+
+/* 弹框打开时同步刷新里面的列表 */
+function renderNavEditor() {
+  if (!state.editNav) return;
+  const box = $('#navEditor');
+  if (!box) return;
+  const top = box.scrollTop;
+  box.innerHTML = navHTML(true);
+  box.scrollTop = top;
+}
+
+function openNavEditor() {
+  state.editNav = true;
+  const modal = $('#navModal');
+  modal.hidden = false;
+  document.body.classList.add('modal-open');
+  renderNavEditor();
+  const body = $('#navEditor');
+  if (body) body.scrollTop = 0;
+  setTimeout(() => $('#navModal .modal-card')?.focus(), 30);
+}
+
+function closeNavEditor() {
+  state.editNav = false;
+  const modal = $('#navModal');
+  if (modal) modal.hidden = true;
+  document.body.classList.remove('modal-open');
+  renderHead();
 }
 
 function navRow({ type, id, label, count, icon, hue, active, editable }) {
   const ico = ICONS[icon] || ICONS.folder;
-  if (state.editNav && editable) {
+  if (editable) {
     return `<div class="nav-item is-edit" data-edit-type="cat" data-id="${id}">
       <button class="mini-btn" data-act="icon" title="换图标">${ico}</button>
-      <span class="nav-edit-name">${esc(label)}</span>
+      <span class="nav-edit-name" title="点击改名">${esc(label)}</span>
+      <span class="nav-count">${count}</span>
       <button class="mini-btn" data-act="up" title="上移">${ARROW_UP}</button>
       <button class="mini-btn" data-act="down" title="下移">${ARROW_DOWN}</button>
       <button class="mini-btn danger" data-act="del" title="删除">${ICON_X}</button>
@@ -248,11 +285,12 @@ function navRow({ type, id, label, count, icon, hue, active, editable }) {
   </button>`;
 }
 
-function navTagRow(tag, count) {
-  if (state.editNav) {
+function navTagRow(tag, count, editing) {
+  if (editing) {
     return `<div class="nav-item is-edit" data-edit-type="tag" data-id="${tag.id}">
-      <span class="nav-dot" style="--hue:${tag.hue}"></span>
-      <span class="nav-edit-name">${esc(tag.name)}</span>
+      <span class="nav-ico-dot"><span class="nav-dot" style="--hue:${tag.hue}"></span></span>
+      <span class="nav-edit-name" title="点击改名">${esc(tag.name)}</span>
+      <span class="nav-count">${count}</span>
       <button class="mini-btn" data-act="up" title="上移">${ARROW_UP}</button>
       <button class="mini-btn" data-act="down" title="下移">${ARROW_DOWN}</button>
       <button class="mini-btn danger" data-act="del" title="删除">${ICON_X}</button>
@@ -414,6 +452,7 @@ function renderDetailView() {
       return;
     }
     el.innerHTML = readHTML(note);
+    buildToc();
   }
   $('#content').scrollTop = 0;
 }
@@ -443,38 +482,111 @@ function readHTML(n) {
   const tags = (n.tags || []).map(tagById).filter(Boolean);
   const words = n.word_count || 0;
   const mins = Math.max(1, Math.round(words / 320));
+  const chips = [
+    n.pinned ? '<span class="chip-static pinned">置顶</span>' : '',
+    n.status === 'draft' ? '<span class="chip-static warn">草稿</span>' : '',
+    n.status === 'archived' ? '<span class="chip-static">已归档</span>' : '',
+  ].filter(Boolean).join('');
 
-  return `<div class="detail">
+  return `<div class="detail" id="detailRoot">
     <div class="detail-top">
       <button class="back-btn" data-act="back" title="返回列表">${ICON_BACK}</button>
-    </div>
-
-    <div class="detail-head">
-      <div class="detail-ico">${ICONS[cat?.icon] || ICONS.file}</div>
-      <div class="detail-titles">
-        <h1>${esc(n.title || '无标题笔记')}</h1>
-        <div class="detail-actions">
-          <button class="btn-dark" data-act="edit">编辑</button>
-          ${n.pinned ? '<span class="chip-static pinned">置顶</span>' : ''}
-          ${n.status === 'draft' ? '<span class="chip-static warn">草稿</span>' : ''}
-          ${n.status === 'archived' ? '<span class="chip-static">已归档</span>' : ''}
-        </div>
+      <div class="detail-top-actions">
+        ${chips}
+        <button class="btn-ghost" data-act="edit">编辑</button>
       </div>
     </div>
 
-    ${tags.length ? `<div class="detail-tags">${tags.map((t) => `<span class="tag-pill" style="--hue:${t.hue}">#${esc(t.name)}</span>`).join('')}</div>` : ''}
+    <div class="read-body">
+      <div class="read-main">
+        <div class="detail-head">
+          <div class="detail-ico">${ICONS[cat?.icon] || ICONS.file}</div>
+          <div class="detail-titles">
+            <h1>${esc(n.title || '无标题笔记')}</h1>
+          </div>
+        </div>
 
-    <div class="meta-row">
-      ${metaItem('分类', cat ? cat.name : '未分类')}
-      ${metaItem('类型', KIND_LABEL[n.kind] || '文档')}
-      ${metaItem('状态', STATUS_LABEL[n.status] || '正式')}
-      ${metaItem('字数', fmtNum(words))}
-      ${metaItem('阅读', `${mins} 分钟`)}
-      ${metaItem('更新', dateShort(n.updated_at))}
+        ${tags.length ? `<div class="detail-tags">${tags.map((t) => `<span class="tag-pill" style="--hue:${t.hue}">#${esc(t.name)}</span>`).join('')}</div>` : ''}
+
+        <div class="meta-row">
+          ${metaItem('分类', cat ? cat.name : '未分类')}
+          ${metaItem('类型', KIND_LABEL[n.kind] || '文档')}
+          ${metaItem('状态', STATUS_LABEL[n.status] || '正式')}
+          ${metaItem('字数', fmtNum(words))}
+          ${metaItem('阅读', `${mins} 分钟`)}
+          ${metaItem('更新', dateShort(n.updated_at))}
+        </div>
+
+        <article class="md" id="noteArticle">${md(n.content)}</article>
+      </div>
+
+      <aside class="toc" id="toc" hidden></aside>
     </div>
-
-    <article class="md">${md(n.content)}</article>
   </div>`;
+}
+
+/* ------------------------------ 章节目录 ------------------------------ */
+function slugify(text) {
+  return String(text)
+    .replace(/[`*_~]/g, '')
+    .replace(/[^\w\u4e00-\u9fa5-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .toLowerCase();
+}
+
+function buildToc() {
+  const root = $('#detailRoot');
+  const art = $('#noteArticle');
+  const toc = $('#toc');
+  if (!root || !art || !toc) return;
+
+  const heads = [...art.querySelectorAll('h1, h2, h3, h4')].filter((h) => h.textContent.trim());
+  if (heads.length < 2) {
+    toc.hidden = true;
+    root.classList.remove('with-toc');
+    return;
+  }
+
+  const minLv = Math.min(...heads.map((h) => Number(h.tagName.slice(1))));
+  const used = new Map();
+  const items = heads.map((h) => {
+    const text = h.textContent.trim();
+    let id = slugify(text) || 'sec';
+    const n = used.get(id) || 0;
+    used.set(id, n + 1);
+    if (n) id = `${id}-${n}`;
+    h.id = id;
+    return { id, text, depth: Math.min(Number(h.tagName.slice(1)) - minLv, 2) };
+  });
+
+  toc.innerHTML =
+    `<div class="toc-title">目录</div>` +
+    items
+      .map(
+        (it) =>
+          `<a class="toc-link" href="#${it.id}" data-toc="${it.id}" style="--d:${it.depth}"><span>${esc(it.text)}</span></a>`,
+      )
+      .join('');
+
+  toc.hidden = false;
+  root.classList.add('with-toc');
+  updateTocActive();
+}
+
+function updateTocActive() {
+  const toc = $('#toc');
+  const content = $('#content');
+  if (!toc || toc.hidden || !content) return;
+  const links = [...toc.querySelectorAll('.toc-link')];
+  if (!links.length) return;
+
+  const line = content.getBoundingClientRect().top + 96;
+  let current = links[0];
+  links.forEach((a) => {
+    const h = document.getElementById(a.dataset.toc);
+    if (h && h.getBoundingClientRect().top <= line) current = a;
+  });
+  links.forEach((a) => a.classList.toggle('is-active', a === current));
 }
 
 function editorHTML(d) {
@@ -491,14 +603,11 @@ function editorHTML(d) {
   return `<div class="detail editor">
     <div class="detail-top">
       <button class="back-btn" data-act="cancel" title="返回">${ICON_BACK}</button>
-      <div class="ed-top-actions">
-        <button class="tool-btn ${d.pinned ? 'is-on' : ''}" data-act="pin" title="置顶">${ICON_PIN}</button>
-        ${d.id ? '<button class="btn-danger" data-act="delete">删除</button>' : ''}
-        <button class="btn-ghost" data-act="save">保存</button>
-      </div>
+      <button class="tool-btn ${d.pinned ? 'is-on' : ''}" data-act="pin" title="置顶">${ICON_PIN}</button>
     </div>
 
     <input id="noteTitle" class="detail-title-input" placeholder="无标题笔记" maxlength="200" />
+    <p class="ed-sub"><span id="noteMeta"></span></p>
 
     <div class="meta-grid">
       <label>分类<select id="noteCat">${catOpts}</select></label>
@@ -519,9 +628,12 @@ function editorHTML(d) {
     <textarea id="noteContent" spellcheck="false" placeholder="用 Markdown 写：## 二级标题、**粗体**、- 列表、> 引用、三个反引号包住代码块"></textarea>
     <div class="preview md" id="notePreview" hidden></div>
 
-    <div class="ed-foot">
-      <span id="noteMeta"></span>
-      <span>⌘S 保存 · Esc 返回</span>
+    <div class="ed-actions">
+      <span class="ed-hint">⌘S 保存 · Esc 返回</span>
+      <div class="ed-actions-btns">
+        ${d.id ? '<button class="btn-ghost danger" data-act="delete">删除</button>' : ''}
+        <button class="btn-dark" data-act="save">保存</button>
+      </div>
     </div>
   </div>`;
 }
@@ -1012,6 +1124,9 @@ async function saveSettings() {
 
 /* ------------------------------- 事件绑定 -------------------------------- */
 function bindEvents() {
+  // 内容区滚动：更新章节目录高亮
+  $('#content').addEventListener('scroll', updateTocActive, { passive: true });
+
   // 登录
   $('#loginForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -1045,8 +1160,26 @@ function bindEvents() {
     showLogin();
   });
 
-  // 导航点击（含编辑态）
+  // 导航点击（只读态：切换分类）
   $('#navBody').addEventListener('click', (e) => {
+    const navBtn = e.target.closest('[data-nav]');
+    if (!navBtn) return;
+    if (!leaveEditOk()) return;
+    state.nav = { type: navBtn.dataset.nav, id: navBtn.dataset.id || null };
+    state.route = 'list';
+    state.currentId = null;
+    state.draft = null;
+    renderNav();
+    renderRoute();
+  });
+
+  // 编辑导航弹框
+  $('#editNavBtn').addEventListener('click', openNavEditor);
+  $('#navModal').addEventListener('click', (e) => {
+    if (e.target.closest('[data-modal-close]')) {
+      closeNavEditor();
+      return;
+    }
     const addBtn = e.target.closest('[data-add]');
     if (addBtn) {
       const kind = addBtn.dataset.add;
@@ -1079,6 +1212,7 @@ function bindEvents() {
     const act = e.target.closest('[data-act]');
     if (act) {
       const row = act.closest('.nav-item');
+      if (!row) return;
       const type = row.dataset.editType;
       const id = row.dataset.id;
       const action = act.dataset.act;
@@ -1086,30 +1220,15 @@ function bindEvents() {
       if (action === 'down') moveItem(type, id, 1);
       if (action === 'del') removeItem(type, id);
       if (action === 'icon') cycleIcon(id);
-      if (action === 'rename') startRename(row);
       return;
     }
 
     const nameEl = e.target.closest('.nav-edit-name');
-    if (nameEl && state.editNav) {
-      startRename(nameEl);
-      return;
-    }
-
-    const navBtn = e.target.closest('[data-nav]');
-    if (navBtn) {
-      if (!leaveEditOk()) return;
-      state.nav = { type: navBtn.dataset.nav, id: navBtn.dataset.id || null };
-      state.route = 'list';
-      state.currentId = null;
-      state.draft = null;
-      renderNav();
-      renderRoute();
-    }
+    if (nameEl) startRename(nameEl);
   });
 
   // 分组名修改
-  $('#navBody').addEventListener('change', async (e) => {
+  $('#navModal').addEventListener('change', async (e) => {
     const input = e.target.closest('[data-group-name]');
     if (!input) return;
     const id = input.dataset.groupName;
@@ -1181,14 +1300,17 @@ function bindEvents() {
 
   // 新建（直接进入编辑页）
   $('#newNoteBtn').addEventListener('click', () => newNote());
-  $('#editNavBtn').addEventListener('click', () => {
-    state.editNav = !state.editNav;
-    renderNav();
-    renderHead();
-  });
 
   // 详情 / 编辑页内的所有操作
   $('#detailView').addEventListener('click', async (e) => {
+    const tocLink = e.target.closest('[data-toc]');
+    if (tocLink) {
+      e.preventDefault();
+      const target = document.getElementById(tocLink.dataset.toc);
+      if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+
     const chip = e.target.closest('[data-pick]');
     if (chip) {
       if (!state.draft) return;
@@ -1244,6 +1366,10 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
+      if (state.editNav) {
+        closeNavEditor();
+        return;
+      }
       if (state.route === 'settings') {
         closeSettings();
         return;

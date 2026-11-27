@@ -199,6 +199,29 @@
     </main>
   </div>
 
+  <!-- 编辑导航弹框 -->
+  <div class="modal" id="navModal" hidden>
+    <div class="modal-mask" data-modal-close></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="navModalTitle" tabindex="-1">
+      <div class="modal-head">
+        <div class="modal-titles">
+          <h2 id="navModalTitle">编辑导航</h2>
+          <p>点名称可直接改名，点图标可换样式；改动即时保存。</p>
+        </div>
+        <button class="modal-x" data-modal-close title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body" id="navEditor"></div>
+
+      <div class="modal-foot">
+        <span class="modal-hint">删除分类时，里面的笔记会变成「未分类」</span>
+        <button class="btn-dark" data-modal-close>完成</button>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast" hidden></div>
 
   <script src="/app.js"></script>
