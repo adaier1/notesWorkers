@@ -49,7 +49,7 @@ agent_created: true
 
 ## 前置检查
 
-先确认这五个工具在当前会话可用（名字可能带前缀，如 `mcp__notes__create_note`）：
+先确认这五个工具在当前会话可用。**工具名会因客户端而异，前缀层数不一样**：有的叫 `notes__create_note`，有的叫 `mcp__notes__create_note`，有的就是裸的 `create_note` —— 一律以你环境里实际列出的工具名为准，不要照抄文档里的某个前缀。本文档后续统一用裸名（`create_note`）指代。
 
 `create_note` · `search_notes` · `get_note` · `update_note` · `list_categories`
 
@@ -82,7 +82,7 @@ agent_created: true
 | 用户的话 | 模式 | 先读 |
 | --- | --- | --- |
 | 存这个 / 记一下 / 收藏 | 收藏（不传 `category`） | `source-adapters.md` + `note-templates.md` |
-| 存到 X 里 / 记到「Docker」/ 顺便帮我分类 | 收藏 + 指定分类 | `category-rules.md` |
+| 存到某个分类里（「记到 XX 里」）/ 顺便帮我分类 | 收藏 + 指定分类 | `category-rules.md` |
 | 这个仓库怎么样、帮我看看这个项目 | 分析（问一句是否入库） | `note-templates.md` #1 |
 | 我之前存过 X 吗 / 找一下 X | 检索 | `knowledge-management.md` §1 |
 | 给这篇补充 / 更新 / 合并 | 补充·修订 | `knowledge-management.md` §2–3 |
@@ -108,7 +108,7 @@ agent_created: true
 
 - 侧栏那个「未分类」是**虚拟入口**，只收 `category_id` 为空的笔记；`category` 省略 = 落在这里。
 - ⚠️ **绝对不要传字符串 `未分类`**。服务端会把它当分类名，真建一个叫「未分类」的分类，笔记挂到那个分类下，侧栏固定的「未分类」反而还是 0 —— 这是用户已经踩过的坑。
-- 除非用户在本次请求里明确说了分类名（「记到 Docker 里」「放到开源项目」），或明确要求「顺便帮我分类」，否则 `create_note` 不传 `category`。
+- 除非用户在本次请求里明确说了分类名（「记到『<分类名>』里」「放到开源项目」），或明确要求「顺便帮我分类」，否则 `create_note` 不传 `category`。
 - 已有笔记也不动：`update_note` 补内容 / 改标签时不传 `category`，保持原值；不要借「整理」之名顺手改分类。要把某篇改回未分类，传 `category: ""`（空串），不要传 `未分类`。
 - 默认情况下**不调用 `list_categories`**，也不用为了一篇笔记建新分类。只有用户要求分类 / 整理时才去读分类清单。
 - 用户明确要求分类时：优先复用已有分类（先 `list_categories`），一字不改传原名；确实没有贴切的再新建，服务端按名字忽略大小写匹配，新分类挂在第一个分组下。
