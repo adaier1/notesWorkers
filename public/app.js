@@ -52,6 +52,7 @@ const ICON_PIN = svg('<path d="M9 4h6l-1.2 5.2 3.2 3.3H7l3.2-3.3L9 4Z"/><path d=
 const ARROW_UP = svg('<path d="m6 14 6-6 6 6"/>');
 const ARROW_DOWN = svg('<path d="m6 10 6 6 6-6"/>');
 const ICON_X = svg('<path d="m7 7 10 10M17 7 7 17"/>');
+const ICON_CHEV = svg('<path d="m6 9 6 6 6-6"/>');
 
 const ICON_KEYS = Object.keys(ICONS);
 const ICON_HUE = { inbox: 218, folder: 262, calendar: 200, code: 228, bulb: 38, book: 158, layers: 280, file: 210, tag: 330, check: 150, archive: 20, grid: 225, star: 40 };
@@ -191,6 +192,19 @@ function catById(id) {
 function tagNames(n) {
   return (n.tags || []).map((id) => tagById(id)?.name || '').join(' ');
 }
+/* 一篇笔记可挂多个分类；老数据只有 category_id 时兜底成单元素数组 */
+function catIdsOf(n) {
+  if (!n) return [];
+  if (Array.isArray(n.category_ids)) return n.category_ids;
+  return n.category_id ? [n.category_id] : [];
+}
+function catsOf(n) {
+  return catIdsOf(n).map(catById).filter(Boolean);
+}
+function catLabelOf(n) {
+  const names = catsOf(n).map((c) => c.name);
+  return names.length ? names.join('、') : '未分类';
+}
 
 function currentLabel() {
   const nav = state.nav;
@@ -223,7 +237,7 @@ function renderHead() {
 /* editing = true 时输出可编辑的弹框内容，false 时输出侧边栏只读导航 */
 function navHTML(editing) {
   const total = state.notes.length;
-  const uncat = state.notes.filter((n) => !n.category_id).length;
+  const uncat = state.notes.filter((n) => !catIdsOf(n).length).length;
   let html = '';
   let virtualDone = false;
 
@@ -255,7 +269,7 @@ function navHTML(editing) {
     items.forEach((item) => {
       const count = isTagGroup
         ? state.notes.filter((n) => (n.tags || []).includes(item.id)).length
-        : state.notes.filter((n) => n.category_id === item.id).length;
+        : state.notes.filter((n) => catIdsOf(n).includes(item.id)).length;
       if (isTagGroup) {
         html += navTagRow(item, count, editing);
       } else {
@@ -501,8 +515,8 @@ function visibleNotes() {
   let list = state.notes.slice();
   const nav = state.nav;
 
-  if (nav.type === 'cat') list = list.filter((n) => n.category_id === nav.id);
-  if (nav.type === 'uncat') list = list.filter((n) => !n.category_id);
+  if (nav.type === 'cat') list = list.filter((n) => catIdsOf(n).includes(nav.id));
+  if (nav.type === 'uncat') list = list.filter((n) => !catIdsOf(n).length);
   if (nav.type === 'tag') list = list.filter((n) => (n.tags || []).includes(nav.id));
 
   const q = state.q.trim().toLowerCase();
@@ -550,8 +564,22 @@ function renderGrid() {
   grid.innerHTML = list.map(noteCard).join('');
 }
 
+function catChips(n) {
+  const cats = catsOf(n);
+  if (!cats.length) return '<span class="chip-static">未分类</span>';
+  const shown = cats.slice(0, 2);
+  const rest = cats.length - shown.length;
+  return (
+    shown.map((c) => `<span class="chip-static">${esc(c.name)}</span>`).join('') +
+    (rest > 0
+      ? `<span class="chip-static" title="${esc(cats.map((c) => c.name).join('、'))}">+${rest}</span>`
+      : '')
+  );
+}
+
 function noteCard(n) {
-  const cat = catById(n.category_id);
+  const cats = catsOf(n);
+  const cat = cats[0] || null;
   const hue = cat ? ICON_HUE[cat.icon] ?? 262 : 220;
   const tags = (n.tags || []).map(tagById).filter(Boolean);
   const words = n.word_count || 0;
@@ -563,7 +591,7 @@ function noteCard(n) {
       <div class="card-heading">
         <h3 title="${esc(n.title)}">${esc(n.title || '无标题笔记')}</h3>
         <div class="card-chips">
-          <span class="chip-static">${esc(cat ? cat.name : '未分类')}</span>
+          ${catChips(n)}
           <span class="chip-static kind-${n.kind}">${KIND_LABEL[n.kind] || '文档'}</span>
           ${n.status === 'draft' ? '<span class="chip-static warn">草稿</span>' : ''}
           ${n.status === 'archived' ? '<span class="chip-static">已归档</span>' : ''}
@@ -608,6 +636,7 @@ function noteById(id) {
 }
 
 function renderRoute() {
+  closeCatMenu();
   const isList = state.route === 'list';
   const isSettings = state.route === 'settings';
   $('#listView').hidden = !isList;
@@ -643,6 +672,7 @@ function emptyDraft() {
     title: '',
     content: '',
     category_id: state.nav.type === 'cat' ? state.nav.id : null,
+    category_ids: state.nav.type === 'cat' ? [state.nav.id] : [],
     kind: 'doc',
     status: 'active',
     pinned: 0,
@@ -667,7 +697,8 @@ function metaLink(url) {
 }
 
 function readHTML(n) {
-  const cat = catById(n.category_id);
+  const cats = catsOf(n);
+  const cat = cats[0] || null;
   const tags = (n.tags || []).map(tagById).filter(Boolean);
   const words = n.word_count || 0;
   const mins = Math.max(1, Math.round(words / 320));
@@ -700,7 +731,7 @@ function readHTML(n) {
         ${tags.length ? `<div class="detail-tags">${tags.map((t) => `<span class="tag-pill" style="--hue:${t.hue}">#${esc(t.name)}</span>`).join('')}</div>` : ''}
 
         <div class="meta-row">
-          ${metaItem('分类', cat ? cat.name : '未分类')}
+          ${metaItem('分类', catLabelOf(n))}
           ${metaItem('类型', KIND_LABEL[n.kind] || '文档')}
           ${metaLink(n.source_url)}
           ${metaItem('字数', fmtNum(words))}
@@ -779,9 +810,6 @@ function updateTocActive() {
 }
 
 function editorHTML(d) {
-  const catOpts = ['<option value="">未分类</option>']
-    .concat(state.categories.map((c) => `<option value="${c.id}">${esc(c.name)}</option>`))
-    .join('');
   const kindOpts = Object.entries(KIND_LABEL)
     .map(([k, v]) => `<option value="${k}">${v}</option>`)
     .join('');
@@ -799,7 +827,16 @@ function editorHTML(d) {
     <p class="ed-sub"><span id="noteMeta"></span></p>
 
     <div class="meta-grid">
-      <label>分类<select id="noteCat">${catOpts}</select></label>
+      <div class="field">
+        <span class="field-label">分类</span>
+        <div class="multi" id="noteCatMulti" data-open="false">
+          <button type="button" class="multi-trigger" id="noteCatTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="noteCatPanel">
+            <span class="multi-value" id="noteCatValue"></span>
+            <span class="multi-chev">${ICON_CHEV}</span>
+          </button>
+          <div class="multi-panel" id="noteCatPanel" role="listbox" aria-multiselectable="true" hidden></div>
+        </div>
+      </div>
       <label>类型<select id="noteKind">${kindOpts}</select></label>
       <label>状态<select id="noteStatus">${statusOpts}</select></label>
     </div>
@@ -835,8 +872,9 @@ function editorHTML(d) {
 function afterEditorRender() {
   const d = state.draft;
   if (!d) return;
+  if (!Array.isArray(d.category_ids)) d.category_ids = catIdsOf(d);
   $('#noteTitle').value = d.title || '';
-  $('#noteCat').value = d.category_id || '';
+  renderCatMenu();
   $('#noteKind').value = d.kind || 'doc';
   $('#noteStatus').value = d.status || 'active';
   $('#noteUrl').value = d.source_url || '';
@@ -888,6 +926,90 @@ function renderTagPicker() {
       .join('') + '<button class="tag-chip add" data-pick="__new">＋ 新标签</button>';
 }
 
+/* ---------------------------- 分类多选下拉（自绘） ---------------------------- */
+/* 点一下打勾、再点取消；「未分类」是个互斥项，勾它会清空其余选择。 */
+const CAT_NONE = '__none__';
+const MAX_CATS = 12;
+
+function draftCatIds() {
+  const d = state.draft;
+  if (!d) return [];
+  if (!Array.isArray(d.category_ids)) d.category_ids = catIdsOf(d);
+  return d.category_ids;
+}
+
+function updateCatValue() {
+  const el = $('#noteCatValue');
+  if (!el) return;
+  const names = catsOf(state.draft).map((c) => c.name);
+  el.textContent = names.length ? names.join('、') : '未分类';
+  el.classList.toggle('is-empty', !names.length);
+  el.title = names.join('、');
+}
+
+function renderCatMenu() {
+  const panel = $('#noteCatPanel');
+  if (!panel) return;
+  const chosen = draftCatIds();
+  const opts = [{ id: CAT_NONE, label: '未分类', on: chosen.length === 0 }].concat(
+    state.categories.map((c) => ({ id: c.id, label: c.name, on: chosen.includes(c.id) })),
+  );
+  panel.innerHTML =
+    opts
+      .map(
+        (o) => `<button type="button" class="multi-opt ${o.on ? 'is-on' : ''}" role="option"
+            aria-selected="${o.on ? 'true' : 'false'}" data-cat-opt="${o.id === CAT_NONE ? CAT_NONE : esc(o.id)}">
+          <span class="multi-tick">${ICONS.check}</span>
+          <span class="multi-opt-label">${esc(o.label)}</span>
+        </button>`,
+      )
+      .join('') +
+    (state.categories.length
+      ? ''
+      : '<div class="multi-empty">还没有分类，侧栏「编辑导航」里可以新增</div>');
+  updateCatValue();
+}
+
+function closeCatMenu() {
+  const wrap = $('#noteCatMulti');
+  const panel = $('#noteCatPanel');
+  if (!wrap || !panel) return;
+  wrap.dataset.open = 'false';
+  panel.hidden = true;
+  const trigger = $('#noteCatTrigger');
+  if (trigger) trigger.setAttribute('aria-expanded', 'false');
+}
+
+function openCatMenu() {
+  const wrap = $('#noteCatMulti');
+  const panel = $('#noteCatPanel');
+  const trigger = $('#noteCatTrigger');
+  if (!wrap || !panel || !trigger) return;
+  renderCatMenu();
+  wrap.dataset.open = 'true';
+  trigger.setAttribute('aria-expanded', 'true');
+  panel.hidden = false;
+
+  // 浮层用 fixed 定位，避免被 .content 的滚动容器裁掉
+  const r = trigger.getBoundingClientRect();
+  const width = Math.max(Math.round(r.width), 176);
+  panel.style.width = `${width}px`;
+  const h = panel.offsetHeight;
+  const left = Math.min(Math.max(8, Math.round(r.left)), window.innerWidth - width - 8);
+  const below = r.bottom + 6;
+  panel.style.left = `${Math.max(8, left)}px`;
+  panel.style.top = `${
+    below + h > window.innerHeight - 8 ? Math.max(8, Math.round(r.top - h - 6)) : Math.round(below)
+  }px`;
+}
+
+function toggleCatMenu() {
+  const wrap = $('#noteCatMulti');
+  if (!wrap) return;
+  if (wrap.dataset.open === 'true') closeCatMenu();
+  else openCatMenu();
+}
+
 function goList() {
   state.route = 'list';
   state.currentId = null;
@@ -915,7 +1037,7 @@ function newNote() {
 function startEdit() {
   const n = noteById(state.currentId);
   if (!n) return;
-  state.draft = { ...n, tags: [...(n.tags || [])] };
+  state.draft = { ...n, tags: [...(n.tags || [])], category_ids: [...catIdsOf(n)] };
   state.route = 'edit';
   state.tab = 'write';
   renderRoute();
@@ -945,7 +1067,7 @@ async function saveNote() {
   const payload = {
     title: $('#noteTitle').value.trim() || '无标题笔记',
     content: $('#noteContent').value,
-    category_id: $('#noteCat').value || null,
+    category_ids: [...draftCatIds()],
     kind: $('#noteKind').value,
     status: $('#noteStatus').value,
     pinned: d.pinned ? 1 : 0,
@@ -1599,6 +1721,30 @@ function bindEvents() {
       return;
     }
 
+    const catOpt = e.target.closest('[data-cat-opt]');
+    if (catOpt) {
+      if (!state.draft) return;
+      const id = catOpt.dataset.catOpt;
+      const chosen = draftCatIds();
+      if (id === CAT_NONE) {
+        chosen.length = 0;
+      } else {
+        const i = chosen.indexOf(id);
+        if (i >= 0) chosen.splice(i, 1);
+        else if (chosen.length >= MAX_CATS) {
+          toast(`最多选 ${MAX_CATS} 个分类`, true);
+          return;
+        } else chosen.push(id);
+      }
+      renderCatMenu();
+      return;
+    }
+
+    if (e.target.closest('#noteCatTrigger')) {
+      toggleCatMenu();
+      return;
+    }
+
     const chip = e.target.closest('[data-pick]');
     if (chip) {
       if (!state.draft) return;
@@ -1649,6 +1795,17 @@ function bindEvents() {
     }
   });
 
+  // 分类浮层：点外部 / 页面滚动 / 窗口变化时收起
+  document.addEventListener('click', (e) => {
+    const t = e.target;
+    // 勾选后浮层内容会被重渲染，旧节点已不在文档里，跳过这次判断
+    if (!(t instanceof Element) || !document.contains(t)) return;
+    if (t.closest('#noteCatMulti')) return;
+    closeCatMenu();
+  });
+  $('#content').addEventListener('scroll', closeCatMenu, { passive: true });
+  window.addEventListener('resize', closeCatMenu);
+
   // 快捷键
   document.addEventListener('keydown', (e) => {
     if (appModalOpen()) return; // 弹框自己处理 Esc / Enter
@@ -1661,6 +1818,10 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
+      if ($('#noteCatMulti')?.dataset.open === 'true') {
+        closeCatMenu();
+        return;
+      }
       if (state.editNav) {
         closeNavEditor();
         return;

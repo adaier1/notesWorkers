@@ -39,6 +39,7 @@ https://<你的域名>/mcp?key=<密钥>
 | `title` | string | 是 | 去掉首尾空白后必须非空，**截断到 200 字符** |
 | `content` | string | 是 | 去空白后必须非空；**Markdown 正文，会 trim 首尾** |
 | `category` | string | 否 | 按名字忽略大小写匹配，找不到**自动创建**；名字截断 40 字符；新分类挂到第一个 category 分组下（MCP 不能指定分组）。**省略 = 落在侧栏虚拟的「未分类」（`category_id` 为 null）；⚠️ 传字符串 `未分类` 会新建一个同名真实分类，不会进那个虚拟入口** |
+| `categories` | string[] | 否 | 一次挂多个分类（一篇笔记可属多个分类），**最多 12 个**，去重；与 `category` 同时传会合并。不存在的名字同样自动创建 |
 | `tags` | string[] | 否 | 每个名字去掉开头的 `#`、截断 30 字符；**最多取前 12 个**；不存在自动创建；大小写不敏感去重 |
 | `kind` | enum | 否 | `doc`(默认) / `code` / `idea` / `todo` / `clip`。⚠️ 不传会变成 `doc` |
 | `status` | enum | 否 | `active`(默认) / `draft` / `archived` |
@@ -63,7 +64,8 @@ id：07a7d9b6-…
 | 参数 | 类型 | 说明 |
 | --- | --- | --- |
 | `query` | string | `LIKE %query%`，只匹配 **title 和 content** 两个字段 |
-| `category` | string | 限定分类名（忽略大小写） |
+| `category` | string | 限定分类名（忽略大小写）；笔记挂在多个分类下时命中任意一个即可 |
+| `categories` | string[] | 同上，可一次限定多个分类名（OR 关系） |
 | `limit` | number | 默认 10，夹在 1–50 |
 
 返回「找到 N 篇」+ 每篇的序号、标题、id、分类、更新日期、摘要（正文前 180 字）。无结果时返回「没有找到匹配的笔记。」。
@@ -107,7 +109,8 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 | `id` | 必填 |
 | `title` | 截断 200 字符 |
 | `content` | ⚠️ **整篇替换**。追加内容必须先 `get_note`，合并后传完整正文 |
-| `category` | 按名字解析，不存在会新建 |
+| `category` | 按名字解析，不存在会新建；传空串 = 移回「未分类」 |
+| `categories` | 分类名数组，**整体替换**该笔记的全部分类（可多个）；不传 = 保持原值 |
 | `tags` | ⚠️ **整体替换**，不是追加。保留旧标签就把旧的一起传 |
 | `kind` / `status` / `pinned` | 枚举 / 布尔 |
 | `source_url` | 传空字符串 `""` 表示清空 |

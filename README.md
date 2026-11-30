@@ -66,7 +66,7 @@ https://<你的域名>/mcp?key=<自动生成的密钥>
 
 | 工具 | 作用 |
 | --- | --- |
-| `create_note` | 写一篇笔记：`title`、`content`（Markdown）、`category`、`tags[]`、`kind`、`status`、`pinned`、`source_url`（原文 / 仓库链接，显示在详情页「原文」一栏）。不传 `category` 就落在侧栏固定的「未分类」入口；分类和标签不存在会自动创建 |
+| `create_note` | 写一篇笔记：`title`、`content`（Markdown）、`category` / `categories[]`、`tags[]`、`kind`、`status`、`pinned`、`source_url`（原文 / 仓库链接，显示在详情页「原文」一栏）。不传分类就落在侧栏固定的「未分类」入口；要归多个分类用 `categories`。分类和标签不存在会自动创建 |
 | `search_notes` | 按关键词 / 分类查已有笔记，返回 id 与摘要 |
 | `get_note` | 按 id 读完整正文 |
 | `update_note` | 改标题 / 正文 / 分类 / 标签 / 状态 |
@@ -228,8 +228,9 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 - `auth`：单行凭据表（`username / salt / hash / iterations`），由首次登录或设置页写入
 - `app_settings`：键值配置，目前只存 `mcp_key`
 - `notes`：笔记，`tags` 存 JSON 数组；`excerpt` 和 `word_count` 在写入时由 Worker 生成
+- `note_categories`：笔记 ↔ 分类的关联表（一篇笔记可挂多个分类，`sort` 决定展示顺序）。`notes.category_id` 退化为「主分类」= 第一个勾选的分类，只为兼容旧逻辑保留
 
-以上结构定义在 `migrations/0001_init.sql`（初始迁移），索引一并建在迁移里。
+以上结构定义在 `migrations/0001_init.sql`（初始迁移），多分类在 `migrations/0003_note_categories.sql`，索引一并建在迁移里。
 
 ## 接口一览
 
@@ -244,7 +245,7 @@ POST   /api/settings/mcp-key   重置 MCP 密钥，返回新的 mcp_url
 POST   /api/logout
 GET    /api/bootstrap          一次性返回 groups / categories / tags / notes
 GET    /api/notes
-POST   /api/notes              { title, content, category_id, tags[], kind, status, pinned }
+POST   /api/notes              { title, content, category_ids[], tags[], kind, status, pinned }
 GET    /api/notes/:id
 PATCH  /api/notes/:id
 DELETE /api/notes/:id

@@ -235,6 +235,87 @@ function parseTags(v) {
   return [];
 }
 
+/* --------------------------- 笔记 ↔ 分类（多对多） --------------------------- */
+/* note_categories 是权威来源；notes.category_id 只作「主分类」兜底（第一个勾选的分类）。 */
+
+const MAX_CATS_PER_NOTE = 12;
+
+/* 一次查出所有关联，返回 note_id -> [category_id]（按勾选顺序） */
+async function noteCategoryMap(env) {
+  const { results } = await env.DB.prepare(
+    'SELECT note_id, category_id FROM note_categories ORDER BY sort ASC, rowid ASC',
+  ).all();
+  const map = new Map();
+  (results || []).forEach((r) => {
+    if (!r || !r.category_id || !r.note_id) return;
+    if (!map.has(r.note_id)) map.set(r.note_id, []);
+    map.get(r.note_id).push(r.category_id);
+  });
+  return map;
+}
+
+/* 单篇笔记的分类 id 列表；关联表没数据时回退到 notes.category_id */
+async function noteCategoryIds(env, noteId) {
+  const { results } = await env.DB.prepare(
+    'SELECT category_id FROM note_categories WHERE note_id = ? ORDER BY sort ASC, rowid ASC',
+  )
+    .bind(noteId)
+    .all();
+  const ids = (results || []).map((r) => r.category_id).filter(Boolean);
+  if (ids.length) return ids;
+  const row = await env.DB.prepare('SELECT category_id FROM notes WHERE id = ?').bind(noteId).first();
+  return row && row.category_id ? [row.category_id] : [];
+}
+
+/* 给笔记对象补上 category_ids（无关联时回退单值字段） */
+function withCats(note, map) {
+  if (!note) return note;
+  const fromMap = map ? map.get(note.id) : null;
+  const ids = fromMap && fromMap.length ? fromMap : note.category_id ? [note.category_id] : [];
+  return { ...note, tags: parseTags(note.tags), category_ids: ids };
+}
+
+/* 整体替换一篇笔记的分类：过滤脏 id，并同步 notes.category_id = 第一个 */
+async function setNoteCategories(env, noteId, ids) {
+  const want = [...new Set((Array.isArray(ids) ? ids : []).map((v) => String(v || '').trim()).filter(Boolean))]
+    .slice(0, MAX_CATS_PER_NOTE);
+  let valid = [];
+  if (want.length) {
+    const { results } = await env.DB.prepare(
+      `SELECT id FROM categories WHERE id IN (${want.map(() => '?').join(',')})`,
+    )
+      .bind(...want)
+      .all();
+    const alive = new Set((results || []).map((r) => r.id));
+    valid = want.filter((id) => alive.has(id));
+  }
+  const ts = nowISO();
+  const stmts = [env.DB.prepare('DELETE FROM note_categories WHERE note_id = ?').bind(noteId)];
+  valid.forEach((cid, index) =>
+    stmts.push(
+      env.DB.prepare(
+        'INSERT OR REPLACE INTO note_categories (note_id, category_id, sort, created_at) VALUES (?, ?, ?, ?)',
+      ).bind(noteId, cid, index, ts),
+    ),
+  );
+  stmts.push(
+    env.DB.prepare('UPDATE notes SET category_id = ? WHERE id = ?').bind(valid[0] || null, noteId),
+  );
+  await env.DB.batch(stmts);
+  return valid;
+}
+
+/* 请求体里的分类：优先 category_ids 数组，兼容旧字段 category_id 单值 */
+function readCatInput(body) {
+  if (body && body.category_ids !== undefined) {
+    return Array.isArray(body.category_ids) ? body.category_ids : [];
+  }
+  if (body && body.category_id !== undefined) {
+    return body.category_id ? [body.category_id] : [];
+  }
+  return undefined;
+}
+
 /* --------------------------------- 路由 ---------------------------------- */
 
 async function handleApi(request, env, url) {
@@ -267,7 +348,10 @@ async function handleApi(request, env, url) {
     if (method === 'GET' && id) return getNote(env, id);
     if (method === 'PATCH' && id) return saveNote(request, env, id);
     if (method === 'DELETE' && id) {
-      await env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(id).run();
+      await env.DB.batch([
+        env.DB.prepare('DELETE FROM note_categories WHERE note_id = ?').bind(id),
+        env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(id),
+      ]);
       return json({ ok: true });
     }
   }
@@ -398,7 +482,7 @@ function clearFailures(ip) {
 
 async function handleBootstrap(env) {
   await ensureSeed(env);
-  const [groups, categories, tags, notes] = await env.DB.batch([
+  const [groups, categories, tags, notes, noteCats] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM nav_groups ORDER BY sort ASC, created_at ASC'),
     env.DB.prepare('SELECT * FROM categories ORDER BY sort ASC, created_at ASC'),
     env.DB.prepare('SELECT * FROM tags ORDER BY sort ASC, created_at ASC'),
@@ -407,33 +491,44 @@ async function handleBootstrap(env) {
               source_url, word_count, created_at, updated_at
          FROM notes ORDER BY updated_at DESC`,
     ),
+    env.DB.prepare('SELECT note_id, category_id FROM note_categories ORDER BY sort ASC, rowid ASC'),
   ]);
+  const catMap = new Map();
+  (noteCats.results || []).forEach((r) => {
+    if (!r || !r.note_id || !r.category_id) return;
+    if (!catMap.has(r.note_id)) catMap.set(r.note_id, []);
+    catMap.get(r.note_id).push(r.category_id);
+  });
   return json({
     groups: groups.results || [],
     categories: categories.results || [],
     tags: tags.results || [],
-    notes: (notes.results || []).map((n) => ({ ...n, tags: parseTags(n.tags) })),
+    notes: (notes.results || []).map((n) => withCats(n, catMap)),
   });
 }
 
 async function listNotes(env) {
-  const { results } = await env.DB.prepare(
-    `SELECT id, title, content, excerpt, category_id, tags, kind, status, pinned,
-            source_url, word_count, created_at, updated_at
-       FROM notes ORDER BY updated_at DESC`,
-  ).all();
-  return json({ notes: (results || []).map((n) => ({ ...n, tags: parseTags(n.tags) })) });
+  const [{ results }, catMap] = await Promise.all([
+    env.DB.prepare(
+      `SELECT id, title, content, excerpt, category_id, tags, kind, status, pinned,
+              source_url, word_count, created_at, updated_at
+         FROM notes ORDER BY updated_at DESC`,
+    ).all(),
+    noteCategoryMap(env),
+  ]);
+  return json({ notes: (results || []).map((n) => withCats(n, catMap)) });
 }
 
 async function getNote(env, id) {
   const row = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
   if (!row) return json({ error: 'not_found' }, 404);
-  return json({ note: { ...row, tags: parseTags(row.tags) } });
+  const ids = await noteCategoryIds(env, id);
+  return json({ note: { ...row, tags: parseTags(row.tags), category_ids: ids } });
 }
 
 async function insertNote(
   env,
-  { title, content, category_id = null, tags = [], kind, status, pinned, source_url },
+  { title, content, category_ids, tags = [], kind, status, pinned, source_url },
 ) {
   const id = crypto.randomUUID();
   const ts = nowISO();
@@ -447,7 +542,7 @@ async function insertNote(
       String(title || '无标题笔记').slice(0, 200),
       text,
       makeExcerpt(text),
-      category_id,
+      null,
       JSON.stringify(tags),
       safeKind(kind),
       safeStatus(status),
@@ -458,6 +553,7 @@ async function insertNote(
       ts,
     )
     .run();
+  await setNoteCategories(env, id, category_ids);
   return env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
 }
 
@@ -471,28 +567,32 @@ async function saveNote(request, env, id) {
   const ts = nowISO();
 
   if (!id) {
+    const catIds = readCatInput(body) || [];
     const row = await insertNote(env, {
       title: body.title,
       content: body.content,
-      category_id: body.category_id || null,
+      category_ids: catIds,
       tags: parseTags(body.tags),
       kind: body.kind,
       status: body.status,
       pinned: body.pinned,
       source_url: body.source_url,
     });
-    return json({ note: { ...row, tags: parseTags(row.tags) } }, 201);
+    const ids = await noteCategoryIds(env, row.id);
+    return json({ note: { ...row, tags: parseTags(row.tags), category_ids: ids } }, 201);
   }
 
   const current = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
   if (!current) return json({ error: 'not_found' }, 404);
+
+  const catIds = readCatInput(body);
+  const keepCatIds = catIds === undefined ? await noteCategoryIds(env, id) : catIds;
 
   const content = body.content === undefined ? current.content : String(body.content);
   const next = {
     title: body.title === undefined ? current.title : String(body.title || '无标题笔记').slice(0, 200),
     content,
     excerpt: makeExcerpt(content),
-    category_id: body.category_id === undefined ? current.category_id : body.category_id || null,
     tags: JSON.stringify(body.tags === undefined ? parseTags(current.tags) : parseTags(body.tags)),
     kind: body.kind === undefined ? current.kind : safeKind(body.kind),
     status: body.status === undefined ? current.status : safeStatus(body.status),
@@ -503,7 +603,7 @@ async function saveNote(request, env, id) {
   };
 
   await env.DB.prepare(
-    `UPDATE notes SET title = ?, content = ?, excerpt = ?, category_id = ?, tags = ?,
+    `UPDATE notes SET title = ?, content = ?, excerpt = ?, tags = ?,
             kind = ?, status = ?, pinned = ?, source_url = ?, word_count = ?, updated_at = ?
        WHERE id = ?`,
   )
@@ -511,7 +611,6 @@ async function saveNote(request, env, id) {
       next.title,
       next.content,
       next.excerpt,
-      next.category_id,
       next.tags,
       next.kind,
       next.status,
@@ -523,8 +622,11 @@ async function saveNote(request, env, id) {
     )
     .run();
 
+  // 分类放在正文更新之后写，避免关联表校验失败把正文也回滚掉
+  const ids = await setNoteCategories(env, id, keepCatIds);
+
   const row = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
-  return json({ note: { ...row, tags: parseTags(row.tags) } });
+  return json({ note: { ...row, tags: parseTags(row.tags), category_ids: ids } });
 }
 
 /* ------------------------------ 导航自定义 ------------------------------- */
@@ -564,6 +666,7 @@ async function updateCategory(request, env, id) {
 
 async function deleteCategory(env, id) {
   await env.DB.batch([
+    env.DB.prepare('DELETE FROM note_categories WHERE category_id = ?').bind(id),
     env.DB.prepare('UPDATE notes SET category_id = NULL WHERE category_id = ?').bind(id),
     env.DB.prepare('DELETE FROM categories WHERE id = ?').bind(id),
   ]);
@@ -596,6 +699,9 @@ async function updateGroup(request, env, id) {
 async function deleteGroup(env, id) {
   const cats = await env.DB.prepare('SELECT id FROM categories WHERE group_id = ?').bind(id).all();
   const stmts = [
+    env.DB.prepare(
+      'DELETE FROM note_categories WHERE category_id IN (SELECT id FROM categories WHERE group_id = ?)',
+    ).bind(id),
     env.DB.prepare('UPDATE notes SET category_id = NULL WHERE category_id IN (SELECT id FROM categories WHERE group_id = ?)').bind(id),
     env.DB.prepare('DELETE FROM categories WHERE group_id = ?').bind(id),
     env.DB.prepare('DELETE FROM nav_groups WHERE id = ?').bind(id),
@@ -661,6 +767,7 @@ async function reorderNav(request, env) {
 
 async function resetNav(env) {
   await env.DB.batch([
+    env.DB.prepare('DELETE FROM note_categories'),
     env.DB.prepare('DELETE FROM categories'),
     env.DB.prepare('DELETE FROM nav_groups'),
   ]);
@@ -745,7 +852,12 @@ const MCP_TOOLS = [
         category: {
           type: 'string',
           description:
-            '分类名，如「开源项目」「阅读摘录」。不传 = 落在侧栏虚拟的「未分类」入口（推荐默认）。不要传「未分类」——它会被当成普通分类自动创建，笔记进不了那个虚拟入口。',
+            '分类名（单个），如「开源项目」「阅读摘录」。不传 = 落在侧栏虚拟的「未分类」入口（推荐默认）。要挂多个分类用 categories。不要传「未分类」——它会被当成普通分类自动创建，笔记进不了那个虚拟入口。',
+        },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '分类名数组（一篇笔记可归多个分类），如 ["Docker","Win"]，不存在会自动创建。与 category 同时传时会合并。',
         },
         tags: { type: 'array', items: { type: 'string' }, description: '标签名数组，如 ["GitHub","工具"]' },
         kind: {
@@ -798,6 +910,11 @@ const MCP_TOOLS = [
         title: { type: 'string' },
         content: { type: 'string', description: '完整的新正文（Markdown）' },
         category: { type: 'string', description: '分类名；不传 = 保持原值，传空字符串 = 移回「未分类」' },
+        categories: {
+          type: 'array',
+          items: { type: 'string' },
+          description: '分类名数组（整体替换，可多个）；传空数组 = 移回「未分类」。不传 = 保持原值。',
+        },
         tags: { type: 'array', items: { type: 'string' }, description: '标签名数组（会整体替换）' },
         kind: { type: 'string', enum: ['doc', 'code', 'idea', 'todo', 'clip'] },
         status: { type: 'string', enum: ['active', 'draft', 'archived'] },
@@ -944,6 +1061,19 @@ async function resolveCategory(env, name) {
   return { id, name: clean };
 }
 
+/* 解析请求里的分类名：categories 数组 + category 单值合并去重 */
+async function resolveCategories(env, args) {
+  const names = [];
+  if (Array.isArray(args.categories)) names.push(...args.categories);
+  if (args.category !== undefined) names.push(args.category);
+  const out = [];
+  for (const raw of names.slice(0, MAX_CATS_PER_NOTE)) {
+    const cat = await resolveCategory(env, raw);
+    if (cat && !out.some((c) => c.id === cat.id)) out.push(cat);
+  }
+  return out;
+}
+
 async function resolveTags(env, names) {
   const out = [];
   for (const raw of (Array.isArray(names) ? names : []).slice(0, 12)) {
@@ -970,13 +1100,13 @@ async function toolCreateNote(args, env) {
   if (!title) return { error: true, text: '缺少 title' };
   if (!content) return { error: true, text: '缺少 content' };
 
-  const cat = await resolveCategory(env, args.category);
+  const cats = await resolveCategories(env, args);
   const tags = await resolveTags(env, args.tags);
 
   const note = await insertNote(env, {
     title,
     content,
-    category_id: cat ? cat.id : null,
+    category_ids: cats.map((c) => c.id),
     tags,
     kind: args.kind,
     status: args.status,
@@ -988,7 +1118,7 @@ async function toolCreateNote(args, env) {
     text: [
       `已写入笔记《${note.title}》`,
       `id：${note.id}`,
-      `分类：${cat ? cat.name : '未分类'}`,
+      `分类：${cats.length ? cats.map((c) => c.name).join('、') : '未分类'}`,
       `标签：${tags.length ? tags.length + ' 个' : '无'}`,
       `原文：${note.source_url || '未填写'}`,
       `字数：${note.word_count}`,
@@ -1005,9 +1135,19 @@ async function toolSearchNotes(args, env) {
     where.push('(title LIKE ? OR content LIKE ?)');
     binds.push(`%${q}%`, `%${q}%`);
   }
-  if (args.category) {
-    where.push('category_id IN (SELECT id FROM categories WHERE lower(name) = lower(?))');
-    binds.push(String(args.category));
+  // 分类过滤：任意命中即可（一篇笔记可能挂在多个分类下）
+  const catNames = []
+    .concat(Array.isArray(args.categories) ? args.categories : [])
+    .concat(args.category !== undefined && args.category !== null ? [args.category] : [])
+    .map((v) => String(v || '').trim())
+    .filter(Boolean)
+    .slice(0, MAX_CATS_PER_NOTE);
+  if (catNames.length) {
+    where.push(
+      `id IN (SELECT nc.note_id FROM note_categories nc JOIN categories c ON c.id = nc.category_id
+               WHERE lower(c.name) IN (${catNames.map(() => '?').join(',')}))`,
+    );
+    binds.push(...catNames.map((n) => n.toLowerCase()));
   }
   let sql = 'SELECT id, title, excerpt, category_id, updated_at FROM notes';
   if (where.length) sql += ' WHERE ' + where.join(' AND ');
@@ -1017,10 +1157,23 @@ async function toolSearchNotes(args, env) {
   const { results } = await env.DB.prepare(sql).bind(...binds).all();
   if (!results || !results.length) return { text: '没有找到匹配的笔记。' };
 
-  const cats = await env.DB.prepare('SELECT id, name FROM categories').all();
+  const [cats, links] = await Promise.all([
+    env.DB.prepare('SELECT id, name FROM categories').all(),
+    env.DB.prepare('SELECT note_id, category_id FROM note_categories ORDER BY sort ASC, rowid ASC').all(),
+  ]);
   const catName = new Map((cats.results || []).map((c) => [c.id, c.name]));
+  const byNote = new Map();
+  (links.results || []).forEach((r) => {
+    if (!byNote.has(r.note_id)) byNote.set(r.note_id, []);
+    byNote.get(r.note_id).push(r.category_id);
+  });
+  const label = (n) => {
+    const ids = byNote.get(n.id) || (n.category_id ? [n.category_id] : []);
+    const names = ids.map((id) => catName.get(id)).filter(Boolean);
+    return names.length ? names.join('、') : '未分类';
+  };
   const lines = results.map(
-    (n, i) => `${i + 1}. ${n.title}（id: ${n.id}）\n   分类：${catName.get(n.category_id) || '未分类'} · 更新：${String(n.updated_at).slice(0, 10)}\n   摘要：${n.excerpt || '—'}`,
+    (n, i) => `${i + 1}. ${n.title}（id: ${n.id}）\n   分类：${label(n)} · 更新：${String(n.updated_at).slice(0, 10)}\n   摘要：${n.excerpt || '—'}`,
   );
   return { text: `找到 ${results.length} 篇：\n\n${lines.join('\n')}` };
 }
@@ -1029,11 +1182,19 @@ async function toolGetNote(args, env) {
   const id = String(args.id || '').trim();
   const note = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
   if (!note) return { error: true, text: `没有找到 id 为 ${id} 的笔记` };
-  const cat = note.category_id
-    ? await env.DB.prepare('SELECT name FROM categories WHERE id = ?').bind(note.category_id).first()
-    : null;
+  const ids = await noteCategoryIds(env, id);
+  let catLabel = '未分类';
+  if (ids.length) {
+    const { results } = await env.DB.prepare(
+      `SELECT name FROM categories WHERE id IN (${ids.map(() => '?').join(',')})`,
+    )
+      .bind(...ids)
+      .all();
+    const names = (results || []).map((r) => r.name);
+    if (names.length) catLabel = names.join('、');
+  }
   return {
-    text: `# ${note.title}\n\n分类：${cat ? cat.name : '未分类'} · 类型：${note.kind} · 状态：${note.status}${note.source_url ? `\n原文：${note.source_url}` : ''}\n更新：${note.updated_at}\n\n---\n\n${note.content}`,
+    text: `# ${note.title}\n\n分类：${catLabel} · 类型：${note.kind} · 状态：${note.status}${note.source_url ? `\n原文：${note.source_url}` : ''}\n更新：${note.updated_at}\n\n---\n\n${note.content}`,
   };
 }
 
@@ -1043,22 +1204,18 @@ async function toolUpdateNote(args, env) {
   if (!current) return { error: true, text: `没有找到 id 为 ${id} 的笔记` };
 
   const content = args.content === undefined ? current.content : String(args.content);
-  let categoryId = current.category_id;
-  if (args.category !== undefined) {
-    const cat = await resolveCategory(env, args.category);
-    categoryId = cat ? cat.id : null;
-  }
+  const touchCats = args.categories !== undefined || args.category !== undefined;
+  const cats = touchCats ? await resolveCategories(env, args) : null;
   const tags = args.tags === undefined ? parseTags(current.tags) : await resolveTags(env, args.tags);
 
   await env.DB.prepare(
-    `UPDATE notes SET title = ?, content = ?, excerpt = ?, category_id = ?, tags = ?, kind = ?, status = ?, pinned = ?, source_url = ?, word_count = ?, updated_at = ?
+    `UPDATE notes SET title = ?, content = ?, excerpt = ?, tags = ?, kind = ?, status = ?, pinned = ?, source_url = ?, word_count = ?, updated_at = ?
       WHERE id = ?`,
   )
     .bind(
       args.title === undefined ? current.title : String(args.title).slice(0, 200),
       content,
       makeExcerpt(content),
-      categoryId,
       JSON.stringify(tags),
       args.kind === undefined ? current.kind : safeKind(args.kind),
       args.status === undefined ? current.status : safeStatus(args.status),
@@ -1070,12 +1227,19 @@ async function toolUpdateNote(args, env) {
     )
     .run();
 
-  return { text: `已更新笔记《${args.title === undefined ? current.title : args.title}》` };
+  if (cats) await setNoteCategories(env, id, cats.map((c) => c.id));
+
+  const catLine = cats
+    ? `，分类：${cats.length ? cats.map((c) => c.name).join('、') : '未分类'}`
+    : '';
+  return { text: `已更新笔记《${args.title === undefined ? current.title : args.title}》${catLine}` };
 }
 
 async function toolListCategories(args, env) {
   const cats = await env.DB.prepare(
-    `SELECT c.name, COUNT(n.id) AS c FROM categories c LEFT JOIN notes n ON n.category_id = c.id GROUP BY c.id ORDER BY c.sort ASC`,
+    `SELECT c.name, COUNT(DISTINCT nc.note_id) AS c
+       FROM categories c LEFT JOIN note_categories nc ON nc.category_id = c.id
+      GROUP BY c.id ORDER BY c.sort ASC`,
   ).all();
   const tags = await env.DB.prepare(
     `SELECT name FROM tags ORDER BY sort ASC`,
