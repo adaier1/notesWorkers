@@ -636,7 +636,7 @@ function noteById(id) {
 }
 
 function renderRoute() {
-  closeCatMenu();
+  closeAllDd();
   const isList = state.route === 'list';
   const isSettings = state.route === 'settings';
   $('#listView').hidden = !isList;
@@ -810,13 +810,6 @@ function updateTocActive() {
 }
 
 function editorHTML(d) {
-  const kindOpts = Object.entries(KIND_LABEL)
-    .map(([k, v]) => `<option value="${k}">${v}</option>`)
-    .join('');
-  const statusOpts = Object.entries(STATUS_LABEL)
-    .map(([k, v]) => `<option value="${k}">${v}</option>`)
-    .join('');
-
   return `<div class="detail editor">
     <div class="detail-top">
       <button class="back-btn" data-act="cancel" title="返回">${ICON_BACK}</button>
@@ -827,18 +820,9 @@ function editorHTML(d) {
     <p class="ed-sub"><span id="noteMeta"></span></p>
 
     <div class="meta-grid">
-      <div class="field">
-        <span class="field-label">分类</span>
-        <div class="multi" id="noteCatMulti" data-open="false">
-          <button type="button" class="multi-trigger" id="noteCatTrigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="noteCatPanel">
-            <span class="multi-value" id="noteCatValue"></span>
-            <span class="multi-chev">${ICON_CHEV}</span>
-          </button>
-          <div class="multi-panel" id="noteCatPanel" role="listbox" aria-multiselectable="true" hidden></div>
-        </div>
-      </div>
-      <label>类型<select id="noteKind">${kindOpts}</select></label>
-      <label>状态<select id="noteStatus">${statusOpts}</select></label>
+      ${ddFieldHTML('cat', '分类')}
+      ${ddFieldHTML('kind', '类型')}
+      ${ddFieldHTML('status', '状态')}
     </div>
 
     <label class="link-field">
@@ -874,9 +858,7 @@ function afterEditorRender() {
   if (!d) return;
   if (!Array.isArray(d.category_ids)) d.category_ids = catIdsOf(d);
   $('#noteTitle').value = d.title || '';
-  renderCatMenu();
-  $('#noteKind').value = d.kind || 'doc';
-  $('#noteStatus').value = d.status || 'active';
+  DD_KEYS.forEach(renderDd);
   $('#noteUrl').value = d.source_url || '';
   $('#noteContent').value = d.content || '';
   $('#noteMeta').textContent = d.id
@@ -926,10 +908,17 @@ function renderTagPicker() {
       .join('') + '<button class="tag-chip add" data-pick="__new">＋ 新标签</button>';
 }
 
-/* ---------------------------- 分类多选下拉（自绘） ---------------------------- */
-/* 点一下打勾、再点取消；「未分类」是个互斥项，勾它会清空其余选择。 */
+/* ------------------------- 分类 / 类型 / 状态：自绘下拉 ------------------------- */
+/* 三者共用同一套外观：圆角触发框 + 圆角浮层 + 勾号。分类是多选（点一下打勾、再点取消，
+   「未分类」是互斥项）；类型和状态是单选，点一项即选中并收起。 */
 const CAT_NONE = '__none__';
 const MAX_CATS = 12;
+const DD_KEYS = ['cat', 'kind', 'status'];
+const DD_MULTI = { cat: true, kind: false, status: false };
+
+function ddWrap(key) {
+  return document.querySelector(`.multi[data-dd="${key}"]`);
+}
 
 function draftCatIds() {
   const d = state.draft;
@@ -938,54 +927,79 @@ function draftCatIds() {
   return d.category_ids;
 }
 
-function updateCatValue() {
-  const el = $('#noteCatValue');
-  if (!el) return;
-  const names = catsOf(state.draft).map((c) => c.name);
-  el.textContent = names.length ? names.join('、') : '未分类';
-  el.classList.toggle('is-empty', !names.length);
-  el.title = names.join('、');
+function ddOptions(key) {
+  if (key === 'cat') {
+    return [{ id: CAT_NONE, label: '未分类' }].concat(
+      state.categories.map((c) => ({ id: c.id, label: c.name })),
+    );
+  }
+  const src = key === 'kind' ? KIND_LABEL : STATUS_LABEL;
+  return Object.entries(src).map(([id, label]) => ({ id, label }));
 }
 
-function renderCatMenu() {
-  const panel = $('#noteCatPanel');
-  if (!panel) return;
-  const chosen = draftCatIds();
-  const opts = [{ id: CAT_NONE, label: '未分类', on: chosen.length === 0 }].concat(
-    state.categories.map((c) => ({ id: c.id, label: c.name, on: chosen.includes(c.id) })),
-  );
+function ddChosen(key) {
+  const d = state.draft;
+  if (!d) return [];
+  if (key === 'cat') return draftCatIds();
+  if (key === 'kind') return [d.kind || 'doc'];
+  return [d.status || 'active'];
+}
+
+function ddValue(key) {
+  const opts = ddOptions(key);
+  const labels = ddChosen(key)
+    .map((id) => opts.find((o) => o.id === id)?.label)
+    .filter(Boolean);
+  if (key === 'cat') return { text: labels.join('、') || '未分类', empty: !labels.length };
+  return { text: labels[0] || '', empty: false };
+}
+
+function renderDd(key) {
+  const wrap = ddWrap(key);
+  if (!wrap) return;
+  const panel = wrap.querySelector('.multi-panel');
+  const chosen = ddChosen(key);
+  const isOn = (id) => (key === 'cat' && id === CAT_NONE ? chosen.length === 0 : chosen.includes(id));
   panel.innerHTML =
-    opts
-      .map(
-        (o) => `<button type="button" class="multi-opt ${o.on ? 'is-on' : ''}" role="option"
-            aria-selected="${o.on ? 'true' : 'false'}" data-cat-opt="${o.id === CAT_NONE ? CAT_NONE : esc(o.id)}">
+    ddOptions(key)
+      .map((o) => {
+        const on = isOn(o.id);
+        return `<button type="button" class="multi-opt ${on ? 'is-on' : ''}" role="option"
+            aria-selected="${on ? 'true' : 'false'}" data-opt="${esc(o.id)}">
           <span class="multi-tick">${ICONS.check}</span>
           <span class="multi-opt-label">${esc(o.label)}</span>
-        </button>`,
-      )
+        </button>`;
+      })
       .join('') +
-    (state.categories.length
-      ? ''
-      : '<div class="multi-empty">还没有分类，侧栏「编辑导航」里可以新增</div>');
-  updateCatValue();
+    (key === 'cat' && !state.categories.length
+      ? '<div class="multi-empty">还没有分类，侧栏「编辑导航」里可以新增</div>'
+      : '');
+  const { text, empty } = ddValue(key);
+  const valEl = wrap.querySelector('.multi-value');
+  valEl.textContent = text;
+  valEl.classList.toggle('is-empty', empty);
+  valEl.title = text;
 }
 
-function closeCatMenu() {
-  const wrap = $('#noteCatMulti');
-  const panel = $('#noteCatPanel');
-  if (!wrap || !panel) return;
+function closeDd(key) {
+  const wrap = ddWrap(key);
+  if (!wrap) return;
   wrap.dataset.open = 'false';
-  panel.hidden = true;
-  const trigger = $('#noteCatTrigger');
-  if (trigger) trigger.setAttribute('aria-expanded', 'false');
+  wrap.querySelector('.multi-panel').hidden = true;
+  wrap.querySelector('.multi-trigger').setAttribute('aria-expanded', 'false');
 }
 
-function openCatMenu() {
-  const wrap = $('#noteCatMulti');
-  const panel = $('#noteCatPanel');
-  const trigger = $('#noteCatTrigger');
-  if (!wrap || !panel || !trigger) return;
-  renderCatMenu();
+function closeAllDd() {
+  DD_KEYS.forEach(closeDd);
+}
+
+function openDd(key) {
+  const wrap = ddWrap(key);
+  if (!wrap) return;
+  const trigger = wrap.querySelector('.multi-trigger');
+  const panel = wrap.querySelector('.multi-panel');
+  DD_KEYS.forEach((k) => k !== key && closeDd(k));
+  renderDd(key);
   wrap.dataset.open = 'true';
   trigger.setAttribute('aria-expanded', 'true');
   panel.hidden = false;
@@ -1003,11 +1017,50 @@ function openCatMenu() {
   }px`;
 }
 
-function toggleCatMenu() {
-  const wrap = $('#noteCatMulti');
+function toggleDd(key) {
+  const wrap = ddWrap(key);
   if (!wrap) return;
-  if (wrap.dataset.open === 'true') closeCatMenu();
-  else openCatMenu();
+  if (wrap.dataset.open === 'true') closeDd(key);
+  else openDd(key);
+}
+
+/* 勾选 / 单选一项 */
+function pickDd(key, id) {
+  const d = state.draft;
+  if (!d) return;
+  if (!DD_MULTI[key]) {
+    if (key === 'kind') d.kind = id;
+    else d.status = id;
+    renderDd(key);
+    closeDd(key);
+    return;
+  }
+  const chosen = draftCatIds();
+  if (id === CAT_NONE) {
+    chosen.length = 0;
+  } else {
+    const i = chosen.indexOf(id);
+    if (i >= 0) chosen.splice(i, 1);
+    else if (chosen.length >= MAX_CATS) {
+      toast(`最多选 ${MAX_CATS} 个分类`, true);
+      return;
+    } else chosen.push(id);
+  }
+  renderDd('cat');
+}
+
+/* 输入框组：分类 / 类型 / 状态 共用 */
+function ddFieldHTML(key, label) {
+  return `<div class="field">
+        <span class="field-label">${label}</span>
+        <div class="multi" data-dd="${key}" data-open="false">
+          <button type="button" class="multi-trigger" data-dd-trigger="${key}" aria-haspopup="listbox" aria-expanded="false">
+            <span class="multi-value"></span>
+            <span class="multi-chev">${ICON_CHEV}</span>
+          </button>
+          <div class="multi-panel" role="listbox" aria-multiselectable="${DD_MULTI[key] ? 'true' : 'false'}" hidden></div>
+        </div>
+      </div>`;
 }
 
 function goList() {
@@ -1068,8 +1121,8 @@ async function saveNote() {
     title: $('#noteTitle').value.trim() || '无标题笔记',
     content: $('#noteContent').value,
     category_ids: [...draftCatIds()],
-    kind: $('#noteKind').value,
-    status: $('#noteStatus').value,
+    kind: d.kind || 'doc',
+    status: d.status || 'active',
     pinned: d.pinned ? 1 : 0,
     tags: d.tags,
     source_url: sourceUrl,
@@ -1721,27 +1774,19 @@ function bindEvents() {
       return;
     }
 
-    const catOpt = e.target.closest('[data-cat-opt]');
-    if (catOpt) {
-      if (!state.draft) return;
-      const id = catOpt.dataset.catOpt;
-      const chosen = draftCatIds();
-      if (id === CAT_NONE) {
-        chosen.length = 0;
-      } else {
-        const i = chosen.indexOf(id);
-        if (i >= 0) chosen.splice(i, 1);
-        else if (chosen.length >= MAX_CATS) {
-          toast(`最多选 ${MAX_CATS} 个分类`, true);
-          return;
-        } else chosen.push(id);
-      }
-      renderCatMenu();
+    // 分类 / 类型 / 状态下拉：选项与触发器
+    const opt = e.target.closest('[data-opt]');
+    if (opt) {
+      const wrap = opt.closest('.multi');
+      const key = wrap && wrap.dataset.dd;
+      if (!key || !state.draft) return;
+      pickDd(key, opt.dataset.opt);
       return;
     }
 
-    if (e.target.closest('#noteCatTrigger')) {
-      toggleCatMenu();
+    const ddTrigger = e.target.closest('[data-dd-trigger]');
+    if (ddTrigger) {
+      toggleDd(ddTrigger.dataset.ddTrigger);
       return;
     }
 
@@ -1795,16 +1840,16 @@ function bindEvents() {
     }
   });
 
-  // 分类浮层：点外部 / 页面滚动 / 窗口变化时收起
+  // 三个下拉的浮层：点外部 / 页面滚动 / 窗口变化时收起
   document.addEventListener('click', (e) => {
     const t = e.target;
     // 勾选后浮层内容会被重渲染，旧节点已不在文档里，跳过这次判断
     if (!(t instanceof Element) || !document.contains(t)) return;
-    if (t.closest('#noteCatMulti')) return;
-    closeCatMenu();
+    if (t.closest('.multi')) return;
+    closeAllDd();
   });
-  $('#content').addEventListener('scroll', closeCatMenu, { passive: true });
-  window.addEventListener('resize', closeCatMenu);
+  $('#content').addEventListener('scroll', closeAllDd, { passive: true });
+  window.addEventListener('resize', closeAllDd);
 
   // 快捷键
   document.addEventListener('keydown', (e) => {
@@ -1818,8 +1863,8 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
-      if ($('#noteCatMulti')?.dataset.open === 'true') {
-        closeCatMenu();
+      if (DD_KEYS.some((k) => ddWrap(k)?.dataset.open === 'true')) {
+        closeAllDd();
         return;
       }
       if (state.editNav) {
