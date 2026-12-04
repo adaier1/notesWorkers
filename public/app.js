@@ -1258,6 +1258,60 @@ function unescHtml(s) {
     .replace(/&amp;/g, '&');
 }
 
+/* 兼容 agent 早期写法：正文里用「（id `uuid`）」标注关联（没写成 [[标题]]）。
+   这里把 id 引用当成一条关联读出来，渲染时再换成可点击的标题链接。 */
+const ID_REF_RE = /[（(]\s*id[：:]?\s*`?([0-9a-fA-F][0-9a-fA-F-]{7,40})`?\s*[）)]/gi;
+
+function idRefs(text) {
+  const out = [];
+  const re = new RegExp(ID_REF_RE.source, 'gi');
+  let m;
+  while ((m = re.exec(String(text || '')))) {
+    const note = noteById(m[1].trim());
+    if (note) out.push({ title: note.title, label: '' });
+  }
+  return out;
+}
+
+/* 把「（id `uuid`）」换成标题链接：
+   正文前面已经提到过这篇笔记（写了全标题，或「仓库名 —— 描述」里那段仓库名）时，
+   直接把已有文字包成链接，括号里的 id 丢掉，避免同一句话里出现两遍标题 */
+function normalizeIdRefs(text) {
+  const src = String(text || '');
+  const re = new RegExp(ID_REF_RE.source, 'gi');
+  let out = '';
+  let last = 0;
+  let m;
+  while ((m = re.exec(src))) {
+    const note = noteById(String(m[1]).trim());
+    const seg = src.slice(last, m.index);
+    last = re.lastIndex;
+    if (!note || !note.title) {
+      out += seg + m[0];
+      continue;
+    }
+    const title = note.title;
+    const trimmed = seg.replace(/[\s\u3000]+$/, '');
+    // 全标题优先；「X —— 描述」这种标题退一步用 X 去匹配正文
+    const short = title.split(/\s+——\s+/)[0].trim();
+    let used = '';
+    let at = -1;
+    for (const cand of [title, short]) {
+      if (!cand || cand.length < 4) continue;
+      const i = trimmed.lastIndexOf(cand);
+      if (i >= 0) {
+        used = cand;
+        at = i;
+        break;
+      }
+    }
+    const link = used === title ? `[[${title}]]` : `[[${title}|${used}]]`;
+    if (used) out += `${trimmed.slice(0, at)}${link}${trimmed.slice(at + used.length)}`;
+    else out += `${seg}${link}`;
+  }
+  return out + src.slice(last);
+}
+
 function linkRefs(text) {
   const out = [];
   // 代码块 / 行内代码里的 [[...]] 不算关联
@@ -1271,6 +1325,7 @@ function linkRefs(text) {
     if (!title) continue;
     out.push({ title, label: (m[2] || '').trim() });
   }
+  out.push(...idRefs(String(text || '')));
   return out;
 }
 
@@ -1321,7 +1376,11 @@ function getLinkIndex() {
 }
 
 function resolveNoteByTitle(title) {
-  const key = normTitle(unescHtml(title));
+  const raw = unescHtml(title).trim();
+  // 也支持 [[id:uuid]]，agent 拿不准标题时可以直接按 id 关联
+  const byId = raw.match(/^id[:：]\s*([0-9a-fA-F-]{8,40})$/);
+  if (byId) return noteById(byId[1].trim()) || null;
+  const key = normTitle(raw);
   if (!key) return null;
   return getLinkIndex().byTitle.get(key) || null;
 }
@@ -1554,6 +1613,8 @@ function md(src) {
     blocks.push(`<pre><code>${esc(code.replace(/\n$/, ''))}</code></pre>`);
     return `\u0000${blocks.length - 1}\u0000`;
   });
+  // 老笔记里的「（id `uuid`）」改写成 [[标题]]，渲染成可点击的关联
+  text = normalizeIdRefs(text);
 
   const lines = text.split('\n');
   let html = '';
