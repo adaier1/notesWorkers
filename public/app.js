@@ -840,7 +840,7 @@ function editorHTML(d) {
       <span class="ed-count" id="edCount"></span>
     </div>
 
-    <textarea id="noteContent" spellcheck="false" placeholder="用 Markdown 写：## 二级标题、**粗体**、- 列表、> 引用、三个反引号包住代码块"></textarea>
+    <textarea id="noteContent" spellcheck="false" placeholder="用 Markdown 写：## 二级标题、**粗体**、- 列表、> 引用、| 表 | 格 |、三个反引号包住代码块"></textarea>
     <div class="preview md" id="notePreview" hidden></div>
 
     <div class="ed-actions">
@@ -1186,6 +1186,49 @@ function inlineMd(src) {
   return out;
 }
 
+/* 表格：拆分单元格（支持 \| 转义） */
+function mdCells(line) {
+  let t = String(line).trim();
+  t = t.replace(/^\|/, '').replace(/\|$/, '');
+  t = t.replace(/\\\|/g, '\u0001');
+  return t.split('|').map((c) => c.trim().replace(/\u0001/g, '|'));
+}
+
+function mdIsRow(line) {
+  return /^\s*\|/.test(line) || /\|\s*$/.test(line);
+}
+
+function mdIsDelim(line) {
+  const t = String(line).trim();
+  return /\|/.test(t) && /^[\s|:-]+$/.test(t) && /-/.test(t);
+}
+
+function mdAligns(cells) {
+  return cells.map((c) => {
+    const l = c.startsWith(':');
+    const r = c.endsWith(':');
+    return l && r ? 'center' : r ? 'right' : l ? 'left' : '';
+  });
+}
+
+function mdTable(header, aligns, rows) {
+  const n = header.length;
+  const cell = (tag, text, i) => {
+    const al = aligns[i] ? ` style="text-align:${aligns[i]}"` : '';
+    return `<${tag}${al}>${text === '' ? '' : inlineMd(text)}</${tag}>`;
+  };
+  const pad = (cells) => {
+    const out = cells.slice(0, n);
+    while (out.length < n) out.push('');
+    return out;
+  };
+  const head = `<tr>${pad(header).map((c, i) => cell('th', c, i)).join('')}</tr>`;
+  const body = rows
+    .map((cells) => `<tr>${pad(cells).map((c, i) => cell('td', c, i)).join('')}</tr>`)
+    .join('');
+  return `<div class="md-table"><table><thead>${head}</thead>${body ? `<tbody>${body}</tbody>` : ''}</table></div>`;
+}
+
 function md(src) {
   const blocks = [];
   let text = String(src || '').replace(/\r\n/g, '\n');
@@ -1224,7 +1267,8 @@ function md(src) {
     flushQuote();
   };
 
-  for (const raw of lines) {
+  for (let li = 0; li < lines.length; li++) {
+    const raw = lines[li];
     const line = raw.replace(/\s+$/, '');
     const ph = line.match(/^\u0000(\d+)\u0000$/);
     if (ph) {
@@ -1234,6 +1278,31 @@ function md(src) {
     }
     if (!line.trim()) {
       flushAll();
+      continue;
+    }
+
+    /* 表格：当前行是行首，且下一行是分隔行（|---|:--:|） */
+    const strictRow = mdIsRow(line);
+    const looseRow = !strictRow && /\S\s*\|\s*\S/.test(line);
+    if ((strictRow || looseRow) && li + 1 < lines.length && mdIsDelim(lines[li + 1])) {
+      flushAll();
+      const isRow = strictRow ? mdIsRow : (s) => /\S\s*\|\s*\S/.test(s) && !mdIsDelim(s);
+      const header = mdCells(line);
+      const aligns = mdAligns(mdCells(lines[li + 1]));
+      /* 有些笔记行的换行丢了，行尾 | 和下一行行首 | 粘成 ||，整张表挤成一行。
+         这里把 || 还原成换行再逐行切分，避免单元格错位。 */
+      const rows = [];
+      let j = li + 2;
+      for (; j < lines.length; j++) {
+        if (!isRow(lines[j])) break;
+        const parts = lines[j].replace(/\|\|/g, '|\n|').split('\n');
+        for (const part of parts) {
+          const cells = mdCells(part);
+          if (cells.some((c) => c !== '')) rows.push(cells);
+        }
+      }
+      html += mdTable(header, aligns, rows);
+      li = j - 1;
       continue;
     }
 
