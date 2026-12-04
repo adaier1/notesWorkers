@@ -172,6 +172,7 @@ async function loadData() {
   state.categories = data.categories || [];
   state.tags = data.tags || [];
   state.notes = (data.notes || []).map((n) => ({ ...n, tags: n.tags || [] }));
+  invalidateLinkIndex();
   renderAll();
 }
 
@@ -740,6 +741,7 @@ function readHTML(n) {
         </div>
 
         <article class="md" id="noteArticle">${md(n.content)}</article>
+        ${noteLinksHTML(n)}
       </div>
     </div>
   </div>`;
@@ -837,10 +839,13 @@ function editorHTML(d) {
         <button class="${state.tab === 'write' ? 'is-active' : ''}" data-act="tab" data-tab="write">编辑</button>
         <button class="${state.tab === 'preview' ? 'is-active' : ''}" data-act="tab" data-tab="preview">预览</button>
       </div>
-      <span class="ed-count" id="edCount"></span>
+      <div class="ed-bar-right">
+        <button class="ed-link-btn" data-act="linkref" title="插入 [[笔记标题]] 关联另一篇笔记">${ICON_LINK}<span>关联笔记</span></button>
+        <span class="ed-count" id="edCount"></span>
+      </div>
     </div>
 
-    <textarea id="noteContent" spellcheck="false" placeholder="用 Markdown 写：## 二级标题、**粗体**、- 列表、> 引用、| 表 | 格 |、三个反引号包住代码块"></textarea>
+    <textarea id="noteContent" spellcheck="false" placeholder="用 Markdown 写：## 二级标题、**粗体**、- 列表、> 引用、| 表 | 格 |、[[笔记标题]] 关联、三个反引号包住代码块"></textarea>
     <div class="preview md" id="notePreview" hidden></div>
 
     <div class="ed-actions">
@@ -1173,25 +1178,281 @@ async function deleteNote() {
   }
 }
 
+/* ------------------------------ 关联笔记 ------------------------------ */
+/* 写法：正文里写 [[另一篇笔记的标题]]，也可以 [[标题|显示文字]]。
+   不建表、不加接口：把全部笔记标题建成索引，出链 / 反链都在前端算，
+   MCP 写入的笔记同样能被解析。标题改了，链接自动跟着走。 */
+let linkIndex = null;
+
+function invalidateLinkIndex() {
+  linkIndex = null;
+}
+
+function normTitle(s) {
+  return String(s || '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+function unescHtml(s) {
+  return String(s)
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&amp;/g, '&');
+}
+
+function linkRefs(text) {
+  const out = [];
+  // 代码块 / 行内代码里的 [[...]] 不算关联
+  const clean = String(text || '')
+    .replace(/```[\s\S]*?```/g, ' ')
+    .replace(/`[^`\n]*`/g, ' ');
+  const re = /\[\[([^\[\]|\n]{1,200})(?:\|([^\[\]\n]{1,200}))?\]\]/g;
+  let m;
+  while ((m = re.exec(clean))) {
+    const title = m[1].trim();
+    if (!title) continue;
+    out.push({ title, label: (m[2] || '').trim() });
+  }
+  return out;
+}
+
+function getLinkIndex() {
+  if (linkIndex) return linkIndex;
+
+  const byTitle = new Map();
+  state.notes.forEach((n) => {
+    const key = normTitle(n.title);
+    if (!key) return;
+    if (!byTitle.has(key)) byTitle.set(key, n); // 同名时取最新的那条（notes 已按更新时间倒序）
+  });
+
+  const out = new Map();
+  const back = new Map();
+  const missing = new Map();
+
+  state.notes.forEach((n) => {
+    const refs = linkRefs(n.content);
+    if (!refs.length) return;
+    const selfKey = normTitle(n.title);
+    const seen = new Set();
+    const targets = [];
+    const lost = [];
+
+    refs.forEach((r) => {
+      const key = normTitle(unescHtml(r.title));
+      if (!key || key === selfKey) return; // 指向自己不算关联
+      const target = byTitle.get(key);
+      if (!target) {
+        if (!lost.includes(r.title)) lost.push(r.title);
+        return;
+      }
+      if (seen.has(target.id)) return;
+      seen.add(target.id);
+      targets.push({ id: target.id, label: r.label || target.title });
+      const list = back.get(target.id) || [];
+      if (!list.includes(n.id)) list.push(n.id);
+      back.set(target.id, list);
+    });
+
+    if (targets.length) out.set(n.id, targets);
+    if (lost.length) missing.set(n.id, lost);
+  });
+
+  linkIndex = { byTitle, out, back, missing };
+  return linkIndex;
+}
+
+function resolveNoteByTitle(title) {
+  const key = normTitle(unescHtml(title));
+  if (!key) return null;
+  return getLinkIndex().byTitle.get(key) || null;
+}
+
+/* 一篇笔记的关联：out 本文提到、back 谁提到本文、missing 写了但找不到的标题 */
+function noteLinks(id) {
+  const idx = getLinkIndex();
+  const pick = (ids) => (ids || []).map((nid) => noteById(nid)).filter(Boolean);
+  return {
+    out: (idx.out.get(id) || []).map((r) => ({ label: r.label, note: noteById(r.id) })).filter((r) => r.note),
+    back: pick(idx.back.get(id)),
+    missing: idx.missing.get(id) || [],
+  };
+}
+
+const ICON_LINK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 14.5 14.5 9.5"/><path d="M11 7.5 12.8 5.7a3.8 3.8 0 0 1 5.4 5.4L16.4 13"/><path d="M13 16.5 11.2 18.3a3.8 3.8 0 0 1-5.4-5.4L7.6 11"/></svg>`;
+
+function noteLinksHTML(n) {
+  const { out, back, missing } = noteLinks(n.id);
+  if (!out.length && !back.length && !missing.length) return '';
+
+  const card = (note) => `<a class="link-card" href="#note-${note.id}" data-note="${note.id}" title="打开《${esc(
+    note.title || '无标题笔记',
+  )}》">
+      <span class="link-card-title">${esc(note.title || '无标题笔记')}</span>
+      <span class="link-card-meta">${esc(catLabelOf(note))} · ${esc(dateShort(note.updated_at))}</span>
+      ${note.excerpt ? `<span class="link-card-ex">${esc(note.excerpt)}</span>` : ''}
+    </a>`;
+
+  const group = (title, cards) =>
+    cards.length
+      ? `<div class="link-group">
+          <div class="link-group-title">${title}<em>${cards.length}</em></div>
+          <div class="link-cards">${cards.join('')}</div>
+        </div>`
+      : '';
+
+  const missingLine = missing.length
+    ? `<div class="link-missing">未找到：${missing.map((t) => `「${esc(unescHtml(t))}」`).join('、')}</div>`
+    : '';
+
+  return `<section class="note-links" id="noteLinks">
+      <div class="note-links-head">${ICON_LINK}<span>关联笔记</span></div>
+      ${group('本文提到', out.map((r) => card(r.note)))}
+      ${group('被这些笔记提到', back.map(card))}
+      ${missingLine}
+    </section>`;
+}
+
+/* 把 [[标题]] 插到正文光标处 */
+function insertNoteRef(note) {
+  if (!note) return;
+  const ta = $('#noteContent');
+  if (!ta) return;
+  const ref = `[[${note.title || '无标题笔记'}]]`;
+  const start = typeof ta.selectionStart === 'number' ? ta.selectionStart : ta.value.length;
+  const end = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : start;
+  const before = ta.value.slice(0, start);
+  const after = ta.value.slice(end);
+  const lead = before && !/[\s\n]$/.test(before) ? ' ' : '';
+  ta.value = before + lead + ref + after;
+  const pos = start + lead.length + ref.length;
+  ta.setSelectionRange(pos, pos);
+  ta.focus();
+  updateCount();
+}
+
+function openLinkPicker() {
+  if (!state.draft) return;
+  const selfId = state.draft.id;
+
+  const renderList = (q) => {
+    const box = $('#linkPickList');
+    if (!box) return;
+    const kw = String(q || '').trim().toLowerCase();
+    const list = state.notes
+      .filter((n) => n.id !== selfId)
+      .filter((n) => !kw || `${n.title} ${n.excerpt || ''}`.toLowerCase().includes(kw))
+      .slice(0, 80);
+    box.innerHTML = list.length
+      ? list
+          .map(
+            (n) => `<button type="button" class="link-pick-item" data-pick-note="${n.id}">
+              <span class="link-pick-title">${esc(n.title || '无标题笔记')}</span>
+              <span class="link-pick-sub">${esc(catLabelOf(n))} · ${esc(dateShort(n.updated_at))}</span>
+            </button>`,
+          )
+          .join('')
+      : '<p class="link-pick-empty">没有匹配的笔记</p>';
+  };
+
+  openAppModal({
+    title: '关联笔记',
+    desc: '插入 [[笔记标题]]，阅读页会自动列出双向关联',
+    contentHTML: `<div class="link-picker">
+        <input id="linkPickSearch" type="text" placeholder="搜索标题或摘要…" autocomplete="off" spellcheck="false" />
+        <div class="link-pick-list" id="linkPickList"></div>
+      </div>`,
+    hint: '点一条笔记插入到正文光标处',
+    okText: '关闭',
+    cancelText: '',
+    onMount: () => {
+      renderList('');
+      const s = $('#linkPickSearch');
+      if (s) {
+        s.focus();
+        s.addEventListener('input', () => renderList(s.value));
+      }
+      const box = $('#linkPickList');
+      if (box) {
+        box.addEventListener('click', (e) => {
+          const item = e.target.closest('[data-pick-note]');
+          if (item) closeAppModal(item.dataset.pickNote);
+        });
+      }
+    },
+  }).then((id) => {
+    if (typeof id === 'string' && id) insertNoteRef(noteById(id));
+  });
+}
+
 /* ------------------------------ 迷你 Markdown ----------------------------- */
 function inlineMd(src) {
-  let out = esc(src);
-  out = out.replace(/`([^`]+)`/g, '<code>$1</code>');
+  // 行内代码先抽出来，避免里面的 [[...]] / ** / * 被当成语法
+  const codes = [];
+  let out = esc(src).replace(/`([^`]+)`/g, (m, code) => {
+    codes.push(`<code>${code}</code>`);
+    return `\u0000c${codes.length - 1}\u0000`;
+  });
+  // [[笔记标题]] / [[笔记标题|显示文字]] → 站内跳转
+  out = out.replace(/\[\[([^\[\]|\n]{1,200})(?:\|([^\[\]\n]{1,200}))?\]\]/g, (m, title, label) => {
+    const t = title.trim();
+    const text = (label || '').trim() || t;
+    const target = resolveNoteByTitle(t);
+    if (!target) {
+      return `<span class="wikilink is-missing" title="没有找到标题为「${esc(
+        unescHtml(t),
+      )}」的笔记">${text}</span>`;
+    }
+    return `<a class="wikilink" href="#note-${target.id}" data-note="${target.id}" title="打开《${esc(
+      target.title,
+    )}》">${text}</a>`;
+  });
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, text, url) =>
     /^(https?:\/\/|mailto:)/i.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${text}</a>` : text,
   );
   out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
   out = out.replace(/~~([^~]+)~~/g, '<del>$1</del>');
+  out = out.replace(/\u0000c(\d+)\u0000/g, (m, i) => codes[Number(i)] || '');
   return out;
 }
 
-/* 表格：拆分单元格（支持 \| 转义） */
+/* 表格：拆分单元格（支持 \| 转义，[[标题|显示文字]] 里的竖线不算分隔） */
 function mdCells(line) {
   let t = String(line).trim();
   t = t.replace(/^\|/, '').replace(/\|$/, '');
-  t = t.replace(/\\\|/g, '\u0001');
-  return t.split('|').map((c) => c.trim().replace(/\u0001/g, '|'));
+  const cells = [];
+  let cur = '';
+  let inLink = false;
+  for (let i = 0; i < t.length; i++) {
+    const ch = t[i];
+    if (ch === '\\' && t[i + 1] === '|') {
+      cur += '|';
+      i += 1;
+      continue;
+    }
+    if (!inLink && ch === '[' && t[i + 1] === '[') {
+      inLink = true;
+      cur += '[[';
+      i += 1;
+      continue;
+    }
+    if (inLink && ch === ']' && t[i + 1] === ']') {
+      inLink = false;
+      cur += ']]';
+      i += 1;
+      continue;
+    }
+    if (ch === '|' && !inLink) {
+      cells.push(cur.trim());
+      cur = '';
+      continue;
+    }
+    cur += ch;
+  }
+  cells.push(cur.trim());
+  return cells;
 }
 
 function mdIsRow(line) {
@@ -1835,6 +2096,14 @@ function bindEvents() {
 
   // 详情 / 编辑页内的所有操作
   $('#detailView').addEventListener('click', async (e) => {
+    // 关联笔记：正文里的 [[...]] 和底部关联卡片都带 data-note
+    const noteLink = e.target.closest('[data-note]');
+    if (noteLink) {
+      e.preventDefault();
+      openNote(noteLink.dataset.note);
+      return;
+    }
+
     const tocLink = e.target.closest('[data-toc]');
     if (tocLink) {
       e.preventDefault();
@@ -1902,6 +2171,7 @@ function bindEvents() {
     else if (act === 'save') saveNote();
     else if (act === 'delete') deleteNote();
     else if (act === 'tab') switchTab(btn.dataset.tab);
+    else if (act === 'linkref') openLinkPicker();
     else if (act === 'pin') {
       if (!state.draft) return;
       state.draft.pinned = state.draft.pinned ? 0 : 1;

@@ -622,11 +622,36 @@ async function saveNote(request, env, id) {
     )
     .run();
 
+  // 改标题时顺带把别处指向旧标题的关联改过来（失败不影响本次保存）
+  if (current.title && current.title !== next.title) {
+    try {
+      await renameBacklinks(env, id, current.title, next.title);
+    } catch (e) {
+      console.error('[rename backlinks]', e && e.message);
+    }
+  }
+
   // 分类放在正文更新之后写，避免关联表校验失败把正文也回滚掉
   const ids = await setNoteCategories(env, id, keepCatIds);
 
   const row = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
   return json({ note: { ...row, tags: parseTags(row.tags), category_ids: ids } });
+}
+
+/* 改了标题：把别的笔记里指向旧标题的 [[旧标题]] / [[旧标题|文字]] 一起改掉，
+   否则关联会变成「未找到」。关联靠标题匹配，这一步是它唯一的维护成本。 */
+async function renameBacklinks(env, id, oldTitle, newTitle) {
+  const from = String(oldTitle || '');
+  const to = String(newTitle || '');
+  if (!from.trim() || !to.trim() || from === to) return;
+  await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE notes SET content = REPLACE(content, ?, ?) WHERE id <> ? AND instr(content, ?) > 0',
+    ).bind(`[[${from}]]`, `[[${to}]]`, id, `[[${from}]]`),
+    env.DB.prepare(
+      'UPDATE notes SET content = REPLACE(content, ?, ?) WHERE id <> ? AND instr(content, ?) > 0',
+    ).bind(`[[${from}|`, `[[${to}|`, id, `[[${from}|`),
+  ]);
 }
 
 /* ------------------------------ 导航自定义 ------------------------------- */
@@ -843,12 +868,12 @@ const MCP_TOOLS = [
     name: 'create_note',
     title: '创建笔记',
     description:
-      '把整理好的内容写成一篇笔记。典型用法：用户分享一个链接（GitHub 仓库、文章、文档）或一段文字时，先用你自己的抓取能力读取原内容，整理成 Markdown（如「简介 / 特色 / 用法」小节），再调用本工具落库。category 传分类名，不存在会自动创建；tags 传标签名数组，也会自动创建。',
+      '把整理好的内容写成一篇笔记。典型用法：用户分享一个链接（GitHub 仓库、文章、文档）或一段文字时，先用你自己的抓取能力读取原内容，整理成 Markdown（如「简介 / 特色 / 用法」小节），再调用本工具落库。category 传分类名，不存在会自动创建；tags 传标签名数组，也会自动创建。正文里可以用 [[另一篇笔记的标题]] 建立关联（也可 [[标题|显示文字]]），详情页会显示双向关联，所以写正文时如提到库里已有的笔记，优先用这种写法而不是纯文字。',
     inputSchema: {
       type: 'object',
       properties: {
         title: { type: 'string', description: '笔记标题，例如仓库名或文章标题' },
-        content: { type: 'string', description: 'Markdown 正文' },
+        content: { type: 'string', description: 'Markdown 正文，可用 [[另一篇笔记的标题]] 关联已有笔记' },
         category: {
           type: 'string',
           description:
@@ -902,13 +927,14 @@ const MCP_TOOLS = [
   {
     name: 'update_note',
     title: '更新笔记',
-    description: '修改已有笔记的标题、正文、分类、标签或状态。只传需要改的字段。',
+    description:
+      '修改已有笔记的标题、正文、分类、标签或状态。只传需要改的字段。正文里可用 [[另一篇笔记的标题]] 建立关联（也可 [[标题|显示文字]]）。',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: '笔记 id' },
         title: { type: 'string' },
-        content: { type: 'string', description: '完整的新正文（Markdown）' },
+        content: { type: 'string', description: '完整的新正文（Markdown），可用 [[另一篇笔记的标题]] 关联' },
         category: { type: 'string', description: '分类名；不传 = 保持原值，传空字符串 = 移回「未分类」' },
         categories: {
           type: 'array',
@@ -1002,7 +1028,7 @@ async function mcpDispatch(msg, env) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'notes-workers', version: '1.0.0' },
         instructions:
-          '这是一个私人笔记库。用户分享链接或文字时：先用你自己的能力读取原文，整理成 Markdown（简介 / 特色 / 用法等小节），再调用 create_note 写入（原文 / 仓库地址放进 source_url，正文别再重复贴）；不确定是否已记录时先 search_notes。',
+          '这是一个私人笔记库。用户分享链接或文字时：先用你自己的能力读取原文，整理成 Markdown（简介 / 特色 / 用法等小节），再调用 create_note 写入（原文 / 仓库地址放进 source_url，正文别再重复贴）；不确定是否已记录时先 search_notes。正文里提到库里已有的笔记时，用 [[笔记标题]] 建立关联（也可 [[标题|显示文字]]），详情页会显示双向关联。',
       });
     }
     if (method === 'ping') return rpcResult(id, {});
@@ -1229,10 +1255,19 @@ async function toolUpdateNote(args, env) {
 
   if (cats) await setNoteCategories(env, id, cats.map((c) => c.id));
 
+  const nextTitle = args.title === undefined ? current.title : String(args.title).slice(0, 200);
+  if (current.title && current.title !== nextTitle) {
+    try {
+      await renameBacklinks(env, id, current.title, nextTitle);
+    } catch (e) {
+      console.error('[rename backlinks]', e && e.message);
+    }
+  }
+
   const catLine = cats
     ? `，分类：${cats.length ? cats.map((c) => c.name).join('、') : '未分类'}`
     : '';
-  return { text: `已更新笔记《${args.title === undefined ? current.title : args.title}》${catLine}` };
+  return { text: `已更新笔记《${nextTitle}》${catLine}` };
 }
 
 async function toolListCategories(args, env) {
