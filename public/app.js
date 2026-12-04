@@ -166,15 +166,45 @@ function showApp() {
 }
 
 /* -------------------------------- 数据加载 ------------------------------- */
-async function loadData() {
+/* lastLoadAt：最近一次成功拉到数据的时刻，用于「回到页面时补拉」判断 */
+let lastLoadAt = 0;
+/* 静默刷新时不要把阅读位置甩回顶部 */
+let keepScrollOnRender = false;
+
+async function loadData({ silent = false } = {}) {
   const data = await api('/bootstrap');
   state.groups = data.groups || [];
   state.categories = data.categories || [];
   state.tags = data.tags || [];
   state.notes = (data.notes || []).map((n) => ({ ...n, tags: n.tags || [] }));
   invalidateLinkIndex();
-  renderAll();
+  lastLoadAt = Date.now();
+  if (!silent) {
+    renderAll();
+    return;
+  }
+  const box = $('#content');
+  const sc = box ? box.scrollTop : 0;
+  keepScrollOnRender = true;
+  try {
+    renderAll();
+  } finally {
+    keepScrollOnRender = false;
+  }
+  if (box) box.scrollTop = sc;
 }
+
+/* 页面被切走时（agent 用 MCP 写库、或别的设备改了）列表会停在旧顺序，
+   回到页面时补拉一次，保证「最近更新」永远是最新的在最上面 */
+const REFRESH_STALE_MS = 8000;
+function refreshIfStale() {
+  if (document.hidden || state.route === 'edit' || appModalOpen()) return;
+  if (Date.now() - lastLoadAt < REFRESH_STALE_MS) return;
+  loadData({ silent: true }).catch((e) => {
+    if (e.message !== 'unauthorized') lastLoadAt = 0;
+  });
+}
+
 
 /* -------------------------------- 渲染主体 ------------------------------- */
 function renderAll() {
@@ -527,13 +557,14 @@ function visibleNotes() {
     );
   }
 
-  const byTime = (a, b) => new Date(b.updated_at) - new Date(a.updated_at);
+  /* 时间排序：解析成时间戳再比，避免格式差异导致顺序错乱；
+     同一秒的再按 id 兜底，保证每次渲染顺序稳定 */
   if (state.sort === 'mix') {
     list.sort((a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || byTime(a, b));
   } else if (state.sort === 'updated') {
     list.sort(byTime);
   } else if (state.sort === 'words') {
-    list.sort((a, b) => (b.word_count || 0) - (a.word_count || 0));
+    list.sort((a, b) => (b.word_count || 0) - (a.word_count || 0) || byTime(a, b));
   } else if (state.sort === 'title') {
     list.sort((a, b) => String(a.title).localeCompare(String(b.title), 'zh-CN'));
   }
@@ -608,7 +639,7 @@ function noteCard(n) {
       <div class="stats">
         <div><b>${fmtNum(words)}</b><span>字数</span></div>
         <div><b>${mins}</b><span>分钟</span></div>
-        <div><b>${dateShort(n.updated_at)}</b><span>更新</span></div>
+        <div><b title="${esc(dateFull(n.updated_at))}">${timeShort(n.updated_at)}</b><span>更新</span></div>
       </div>
     </div>
   </article>`;
@@ -618,10 +649,36 @@ function fmtNum(n) {
   return Number(n || 0).toLocaleString('zh-CN');
 }
 
+/* 统一的「最近更新」时间戳：ISO / 日期字符串都能吃，取不到就当最早 */
+function tsOf(n) {
+  const t = Date.parse(n?.updated_at || n?.created_at || '');
+  return Number.isNaN(t) ? 0 : t;
+}
+
+/* 倒序：最新的在前；同一毫秒按 id 兜底，避免每次渲染顺序抖动 */
+function byTime(a, b) {
+  return (
+    tsOf(b) - tsOf(a) ||
+    String(b.updated_at || '').localeCompare(String(a.updated_at || '')) ||
+    String(a.id || '').localeCompare(String(b.id || ''))
+  );
+}
+
 function dateShort(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
   return `${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/* 卡片上的「更新」：今天的显示时分（才看得出谁最新），更早的显示月.日 */
+function timeShort(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  const now = new Date();
+  const sameDay =
+    d.getFullYear() === now.getFullYear() && d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  if (!sameDay) return dateShort(iso);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
 function dateFull(iso) {
@@ -664,7 +721,7 @@ function renderDetailView() {
     el.innerHTML = readHTML(note);
     buildToc();
   }
-  $('#content').scrollTop = 0;
+  if (!keepScrollOnRender) $('#content').scrollTop = 0;
 }
 
 function emptyDraft() {
@@ -2189,6 +2246,13 @@ function bindEvents() {
   });
   $('#content').addEventListener('scroll', closeAllDd, { passive: true });
   window.addEventListener('resize', closeAllDd);
+
+  // 切走再回来 / 重新聚焦时补拉数据：别人（agent、另一台设备）改过库，
+  // 列表也能立刻按最新时间重排，不会停在旧顺序上
+  window.addEventListener('focus', refreshIfStale);
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden) refreshIfStale();
+  });
 
   // 快捷键
   document.addEventListener('keydown', (e) => {
