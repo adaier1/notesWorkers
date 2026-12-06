@@ -36,7 +36,7 @@ notesWorkers/
 │  ├─ prepare-config.js  部署前注入 D1 id、校验配置与密钥
 │  └─ reindex.mjs        迁移后重建搜索索引与关联（幂等、可分页续跑）
 ├─ tests/
-│  ├─ run.mjs            端到端测试（独立本地 D1，64 项）
+│  ├─ run.mjs            端到端测试（独立本地 D1，65 项）
 │  └─ perf.mjs           性能测试（100/1000/5000/10000 篇）
 ├─ docs/                审计报告、API / MCP 文档、测试与性能报告、部署回滚说明
 ├─ .github/workflows/deploy.yml  GitHub Actions：迁移 D1 + 部署 Worker

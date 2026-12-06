@@ -14,7 +14,7 @@
 | 前端 | 搜索走服务端（防抖、筛选条、高亮、加载更多）；列表改 lean 拉取、正文按需加载；右栏关联按类型分组 + 手动关联弹窗 + SVG 知识图谱 |
 | MCP | 新增 14 个工具，旧 5 个原样保留 |
 | 数据库 | `migrations/0004_search_and_links.sql`（4 表 + 3 索引，幂等） |
-| 工程 | `npm test`（64 项端到端）、`npm run test:perf`（4 档性能）、`npm run reindex`（回填脚本） |
+| 工程 | `npm test`（65 项端到端）、`npm run test:perf`（4 档性能）、`npm run reindex`（回填脚本） |
 | 文档 | `docs/2.0-audit.md`、`docs/api-2.0.md`、`docs/mcp-2.0.md`、`docs/deploy-2.0.md`、`docs/test-report.md`、`docs/PERF.md` |
 
 ## 2. 新增文件
@@ -60,10 +60,25 @@ docs/*.md、docs/perf.json
 
 | 项 | 结果 |
 |---|---|
-| `npm test` | 64 / 64 通过（独立 test-state） |
+| `npm test` | 65 / 65 通过（独立 test-state） |
 | `npm run test:perf` | 10 万篇以内四档跑通，1 万篇搜索 p50 81ms、列表 6.8ms（见 `docs/PERF.md`） |
 | 真实 UI（CDP） | 搜索高亮/筛选、详情按需加载、关联面板、图谱、手动关联弹窗均正常，无控制台报错 |
 | 兼容性 | 旧 bootstrap / 旧 MCP 工具 / 旧 `[[标题]]` 全部通过 |
+
+## 6.1 上线记录（2026-12-06）
+
+| 步骤 | 结果 |
+|---|---|
+| D1 备份 | `wrangler d1 export --remote` → 本地 `d1-before-2.0-2026-12-06.sql`（109 KB） |
+| 迁移 | 仅 `0004` 待应用，执行成功（13 条语句）——**说明生产 D1 支持 FTS5** |
+| 部署 | `wrangler deploy` → `https://notes-workers.adaierd45.workers.dev`（version `b025d004`） |
+| 回填 | 17 篇 → `notes_fts` 17 行、`note_links` 6 条、`note_link_refs` 6 条、未解析 0 |
+| 线上自检 | `/api/health` 200、`/api/search` 未登录 401、静态资源已更新；生产 FTS 直接验证 `vulkan` 3 命中、`"中 文"` 2 命中、`"推 理" AND cuda` 3 命中 |
+
+**上线时发现并修掉的问题**：早期 agent 写的 3 篇笔记用的是旧式「（id `uuid`）」引用，服务端 `parseRefs`
+原本只认 `[[id:uuid]]`，升级后这些关联会「消失」。已在 `src/links.js` 补上 `LEGACY_ID_REF_RE`，
+并注意旧写法的 uuid 包在行内代码里——必须用「只去围栏、保留行内代码」的文本去扫（先去行内代码会把 uuid 一起删掉）。
+补了对应测试，重新部署 + 重新回填后关联恢复正常。
 
 ## 7. 未做（需授权或后续）
 
