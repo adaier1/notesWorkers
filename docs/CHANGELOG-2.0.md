@@ -15,7 +15,7 @@
 | MCP | 新增 14 个工具，旧 5 个原样保留 |
 | 数据库 | `migrations/0004_search_and_links.sql`（4 表 + 3 索引，幂等） |
 | 工程 | `npm test`（65 项端到端）、`npm run test:perf`（4 档性能）、`npm run reindex`（回填脚本） |
-| 文档 | `docs/2.0-audit.md`、`docs/api-2.0.md`、`docs/mcp-2.0.md`、`docs/deploy-2.0.md`、`docs/test-report.md`、`docs/PERF.md` |
+| 文档 | `docs/2.0-audit.md`、`docs/api-2.0.md`、`docs/mcp-2.0.md`、`docs/deploy-2.0.md` |
 
 ## 2. 新增文件
 
@@ -26,7 +26,7 @@ migrations/0004_search_and_links.sql
 scripts/reindex.mjs               回填脚本（可续跑）
 tests/run.mjs                     端到端测试
 tests/perf.mjs                    性能测试
-docs/*.md、docs/perf.json
+docs/*.md
 ```
 
 ## 3. 修改文件
@@ -61,7 +61,7 @@ docs/*.md、docs/perf.json
 | 项 | 结果 |
 |---|---|
 | `npm test` | 65 / 65 通过（独立 test-state） |
-| `npm run test:perf` | 10 万篇以内四档跑通，1 万篇搜索 p50 81ms、列表 6.8ms（见 `docs/PERF.md`） |
+| `npm run test:perf` | 10 万篇以内四档跑通，1 万篇搜索 p50 81ms、列表 6.8ms（数据由脚本现场产出，不入库） |
 | 真实 UI（CDP） | 搜索高亮/筛选、详情按需加载、关联面板、图谱、手动关联弹窗均正常，无控制台报错 |
 | 兼容性 | 旧 bootstrap / 旧 MCP 工具 / 旧 `[[标题]]` 全部通过 |
 
