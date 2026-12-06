@@ -81,7 +81,12 @@ for t in d.get("result",{}).get("tools",[]): print(t["name"])
     echo "[2/3] ✗ 缺少工具：$MISSING"
     exit 1
   fi
-  echo "[2/3] ✓ 工具齐全：$(printf '%s' "$NAMES" | tr '\n' ' ')"
+  echo "[2/3] ✓ 工具齐全（$(printf '%s\n' "$NAMES" | wc -l | tr -d ' ') 个）：$(printf '%s' "$NAMES" | tr '\n' ' ')"
+  if printf '%s\n' "$NAMES" | grep -qx "search_notes_advanced"; then
+    echo "       服务端 2.0：全文搜索 / 关联 / 图谱 / 统计可用"
+  else
+    echo "       服务端 1.x：只有基础工具，新能力不可用"
+  fi
 else
   echo "[2/3] · 没装 python，跳过工具校验（原始返回见下）"
   echo "$TOOLS"

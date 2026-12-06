@@ -2,7 +2,7 @@
 
 ## 为什么不能「搜 URL」
 
-`search_notes` 的 `LIKE` 只打在 `title` 和 `content` 两个字段上，**`source_url` 不在索引范围**。所以「拿 URL 去搜」永远搜不到，这不是搜索没做好，是接口限制。
+**两个搜索工具都搜不到 `source_url`**（`search_notes` 只 LIKE 标题+正文；`search_notes_advanced` 的 FTS 索引里也没有 URL）。所以「拿 URL 去搜」永远搜不到，这不是搜索没做好，是索引范围如此。
 
 可行的判重链是：**规范化的标题关键词 → 候选列表 → `get_note` 核对 `source_url`**。
 
@@ -43,7 +43,7 @@ https://example.com:443/post/            example.com/post
 
 ## 第二步：造搜索词
 
-因为搜不到 URL，只能靠**标题里通常带着的标识**。每组内容最多 3 次 `search_notes`，`limit` 传 10。
+因为搜不到 URL，只能靠**标题里通常带着的标识**。每组内容最多 3 次检索（有 `search_notes_advanced` 就用它，能顺带按标签/类型收窄），`limit` 传 10；命中后 `get_note` 核对 `source_url` 再下结论。
 
 | 内容 | 搜索词（按优先级） |
 | --- | --- |
@@ -108,7 +108,7 @@ example.com/post             → 待建
 
 ## 搜不到但用户坚持「我存过」
 
-`search_notes` 有明确盲区（不搜 URL、不搜标签、不分词），所以「搜不到」不等于「没有」。老实说清：
+两个搜索接口都有盲区（**都不搜 URL**），所以「搜不到」不等于「没有」。老实说清：
 
 > 搜「xxx」没命中。可能因为笔记标题不是这个说法 —— 你记得大概是哪类内容吗（分类或标签），我再搜一次。
 

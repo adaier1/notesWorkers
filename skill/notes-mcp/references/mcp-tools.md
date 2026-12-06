@@ -1,6 +1,10 @@
 # MCP 接口与能力边界
 
-这份文档以 `src/index.js` 的实际实现为准，不是设计意图。参数限制、搜索范围、返回值都按代码写，踩坑点标了 ⚠️。
+这份文档以 `src/index.js` / `src/search.js` / `src/links.js` 的实际实现为准，不是设计意图。参数限制、搜索范围、返回值都按代码写，踩坑点标了 ⚠️。
+
+> 2.0 起共 **19 个工具**：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）
+> 名字、参数、返回文本**一字未改**；新增 14 个（搜索、关联、图谱、统计、维护）。
+> 老客户端只认原来 5 个也能继续用，只是拿不到新能力。
 
 ## 端点与鉴权
 
@@ -26,11 +30,11 @@ https://<你的域名>/mcp?key=<密钥>
 | --- | --- |
 | `initialize` | 握手，回 `protocolVersion`、`capabilities.tools`、`serverInfo`（name `notes-workers`），以及一段 `instructions` |
 | `ping` | 存活检查，返回 `{}` |
-| `tools/list` | 全部工具定义 |
+| `tools/list` | 全部工具定义（19 个） |
 | `tools/call` | 调用工具 |
 | `prompts/list` / `resources/list` | 都返回空数组 |
 
-## 五个工具
+## 原有五个工具
 
 ### create_note
 
@@ -45,6 +49,10 @@ https://<你的域名>/mcp?key=<密钥>
 | `status` | enum | 否 | `active`(默认) / `draft` / `archived` |
 | `pinned` | boolean | 否 | 置顶 |
 | `source_url` | string | 否 | ⚠️ 只接受 `http(s)`；裸域名自动补 `https://`；其它协议（`javascript:`、`file:`）**静默丢弃**；截断 500 字符。单独存进「原文」字段，正文别重复贴 |
+
+2.0 起写入时服务端会**自动做两件事**，不需要额外调用：
+1. 把正文里的 `[[标题]]` / `[[标题|文字]]` / `[[id:uuid]]` / 旧式「（id `uuid`）」解析成 `note_links`（按笔记 ID 存，改标题不丢）；
+2. 重建这篇笔记的全文索引（标题 / 正文 / 标签 / 分类名都进索引）。
 
 返回示例：
 
@@ -68,14 +76,13 @@ id：07a7d9b6-…
 | `categories` | string[] | 同上，可一次限定多个分类名（OR 关系） |
 | `limit` | number | 默认 10，夹在 1–50 |
 
-返回「找到 N 篇」+ 每篇的序号、标题、id、分类、更新日期、摘要（正文前 180 字）。无结果时返回「没有找到匹配的笔记。」。
+返回「找到 N 篇」+ 每篇的序号、标题、id、分类、更新日期、摘要（正文前 180 字）。
 
-⚠️ 三个重要限制：
+⚠️ 保留的老限制（**新写的东西优先用 `search_notes_advanced`**）：
 
-1. **不搜 `source_url`**。原文链接不在搜索范围内，所以判重不能指望「搜 URL」，必须靠标题里的 `owner/repo` 等标识，命中后再 `get_note` 核对 `source_url`。见 `deduplication.md`。
-2. **不搜标签**。标签存在独立表里，只有正文里出现过该词才会命中。要按标签找，只能靠 `query` 猜正文用词，或 `list_categories` 看规模后逐篇确认。
-3. **不能按 `status` / `kind` 过滤**。归档的笔记也会出现在结果里。
-4. `query` 留空 = 按更新时间倒序返回最近 N 篇。这是目前唯一「列出笔记」的办法，审查时用它抽样。
+1. **不搜 `source_url`**、**不搜标签名**、**不能按 `status` / `kind` 过滤**，归档的也会出现。
+2. 中文可用（子串匹配），但没有相关度、没有高亮、没有分页。
+3. `query` 留空 = 按更新时间倒序返回最近 N 篇。要列整库用 `list_notes` 翻页，别用这个凑。
 
 ### get_note
 
@@ -83,7 +90,7 @@ id：07a7d9b6-…
 | --- | --- |
 | `id` | 是 |
 
-返回结构（注意正文前有一段元信息头，不要把它当成正文的一部分回写）：
+返回结构（正文前有一段元信息头，不要把它当成正文的一部分回写）：
 
 ```
 # 标题
@@ -115,13 +122,15 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 | `kind` / `status` / `pinned` | 枚举 / 布尔 |
 | `source_url` | 传空字符串 `""` 表示清空 |
 
-返回「已更新笔记《标题》」。**不返回正文**，所以改完想核验要再 `get_note`。
+返回「已更新笔记《标题》」。**不返回正文**，改完想核验要再 `get_note`。
+
+更新正文后服务端同样会重解析 `[[ ]]` 并重建索引；正文里删掉的链接，对应的 `references` 关联也会一并消失（`note_link_refs` 同步）。
 
 ⚠️ 常见事故：只传新写的 `content` → 旧内容全部丢失。这是这个工具唯一的严重风险，SKILL.md 已把它列为铁律。
 
 ### list_categories
 
-无参数。返回：
+无参数。返回分类（带篇数）和标签（只列名字）：
 
 ```
 分类：
@@ -132,21 +141,168 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 ```
 
 - 篇数统计**包含归档笔记**。
-- 标签只列名字，不带数量。
-- 没建过分类时返回「（还没有分类）」。
+- 想要「标签 + 数量 + id」用 `list_tags`。
 
-## 能力边界
+## 新增 14 个工具
 
-| 想做的事 | 现状 | 替代做法 |
+### 搜索
+
+#### search_notes_advanced
+
+服务端全文搜索（D1 FTS5）。中文按「逐字切分 + 字序短语」，英文按词并支持前缀，中英混排可用；结果带相关度、命中片段、命中词。
+
+| 参数 | 说明 |
+| --- | --- |
+| `q` | 关键词。支持中英文混排；短语用英文双引号包裹；**留空 = 只按筛选条件列笔记** |
+| `category` / `tag` | 分类名或 id，多个用英文逗号分隔 |
+| `type` | `doc,code,idea,todo,clip` 逗号分隔 |
+| `status` | `active,draft,archived` 逗号分隔 |
+| `pinned` | `true` 只看置顶；`false` 只看非置顶；不传 = 不限 |
+| `from` / `to` | 时间范围（ISO 字符串） |
+| `time` | `updated`（默认）/ `created`，决定 from/to 作用字段 |
+| `has_links` | `true` 只看有关联的笔记；`false` 只看孤立的 |
+| `sort` | `relevance`（有 q 时默认）/ `updated` / `created` |
+| `limit` | 默认 10，**最大 50** |
+| `cursor` | 上一页返回的「下一页游标」原样传回来 |
+
+返回纯文本：
+
+```
+找到 3 篇（后端 fts5，还有下一页）：
+
+1. 全文搜索设计（id: 8f3c…）
+   分类：技术 · 标签：#检索 · 更新：2026-12-06
+   命中：结论 中文全文搜索必须先分词 ……
+
+下一页游标：eyJzIjoxNC4wODAz…
+```
+
+- `后端 fts5` = 走了全文索引；`like` = 服务器降级兜底（结果仍正确，排序略粗）。
+- 不返回正文，要全文得 `get_note`。
+- ⚠️ 游标是**编码过的排序键**，不要自己拼、不要跨查询复用；换关键词/筛选后必须从第一页重来。
+
+#### list_notes
+
+`search_notes_advanced` 去掉 `q`，专门用来「列」：`category` / `tag` / `type` / `status` / `sort`(updated|created) / `limit`(默认 10，≤50) / `cursor`。
+
+#### list_tags
+
+无参数。返回所有标签（id / 名字 / 色相 / 笔记数）和所有分类（id / 名字 / 笔记数）：
+
+```
+标签：
+- #检索（3 篇，id: e7969c78-…）
+...
+
+分类：
+- 技术（9 篇，id: 138ea67a-…）
+```
+
+改名 / 删除标签或分类之前，先用它拿 id。
+
+### 关联
+
+#### link_notes
+
+| 参数 | 说明 |
+| --- | --- |
+| `source_id` | 来源笔记 id（必填） |
+| `target_id` | 目标笔记 id（必填） |
+| `relation_type` | `related`(默认) / `references` / `parent` / `child` / `derived_from` / `supplements` |
+| `label` | 可选说明，≤200 字符 |
+
+- 按 **ID** 建关系，改标题不会丢；正文不需要动。
+- 幂等：同一对笔记、同一类型重复调用只更新 `label`，不会产生重复记录。
+- 拦截：`source_id === target_id` → `self_link`；任一 id 不存在 → `source_not_found` / `target_not_found`（都是 `isError: true`）。
+- 方向语义见 `linking.md`；`related` 在展示层按无向处理。
+
+#### unlink_notes
+
+`source_id` + `target_id` 必填，`relation_type` 可选（不传 = 删两者之间所有类型）。返回「已删除关联（N 条）」。
+
+> ⚠️ 它删的是 `note_links` 里的记录。如果关系是正文里的 `[[标题]]` 来的，**下次保存这篇笔记又会被解析回来**。要彻底断开，得同时把正文里那句 `[[ ]]` 去掉。
+
+#### get_backlinks
+
+`id` 必填。谁引用了这篇（入边）：
+
+```
+被 2 篇笔记引用：
+- ← 全文搜索设计（id: 8f3c…）· 引用 · 正文链接
+- ← 笔记关联方案（id: 6b06…）· 相关
+```
+
+#### get_related_notes
+
+`id` 必填。出边 + 入边 + 未解析引用一次给全：
+
+```
+本文关联（1）：
+- → FTS5 实验（id: 2b1d…）· 引用 · 正文链接
+
+被关联（2）：…
+
+未解析引用（1）：「某个不存在的标题」
+```
+
+### 图谱与统计
+
+#### get_note_graph
+
+`id` 必填，`depth` 1–2（默认 1），`limit` 节点上限（默认 40，最大 80）。返回中心、节点（标题/层级/度）、边数、是否截断。
+
+> 只取局部：想「展开下一层」就对目标节点再调一次，不要指望一次拿全库。
+
+#### get_knowledge_stats
+
+无参数。返回笔记数（置顶/归档）、关联数、已关联笔记数、孤立笔记数、平均度、失效引用数、最常被引用的 5 篇、最活跃的 5 个标签。
+
+#### find_orphan_notes
+
+`limit` 默认 20（≤200）。列出既没有出边也没有入边的笔记。
+
+#### find_broken_links
+
+`limit` 默认 20（≤200）。列出正文里写了 `[[标题]]`（或旧式「（id `uuid`）」）但解析不到目标的引用，带来源笔记标题。
+
+#### find_duplicate_notes
+
+`limit` 默认 20（≤200）。按标题（忽略大小写/首尾空白）或 `source_url` 找疑似重复。
+
+### 维护
+
+#### manage_tags
+
+`action`：`create` / `rename` / `delete`；`create` / `rename` 需要 `name`（可带 `#`），`rename` / `delete` 需要 `id`；可选 `hue`。
+
+- 改名后会自动重建受影响笔记的搜索索引（标签名进了索引）。
+- 删除只摘标签本身，不删笔记。
+
+#### manage_categories
+
+`action`：`create` / `rename` / `delete`；`create` / `rename` 需要 `name`，可选 `group`（分组名）；`rename` / `delete` 需要 `id`。
+
+- 删除分类**不删笔记**，里面的笔记变成「未分类」。
+- 改名会重建受影响笔记的索引。
+
+## 能力边界（2.0 之后）
+
+| 想做的事 | 现在 | 做法 |
 | --- | --- | --- |
-| 删除笔记 | ❌ 无接口 | `update_note` 传 `status: "archived"` 归档；真删请用户在前端操作 |
-| 批量创建 / 批量更新 | ❌ 无接口 | 逐条调用，逐条校验，见 `knowledge-management.md` 批量节 |
-| 按标签筛选 | ❌ | 用关键词搜正文，或人工比对 `list_categories` |
-| 按状态 / 类型筛选 | ❌ | 搜索后逐篇 `get_note` 看元信息 |
-| 列出全部笔记 | ⚠️ 只能靠 `search_notes` 空 query，最多 50 篇 | 分页靠不同 `limit` 猜，无法翻页；要全量得靠前端 |
-| 移动分类分组 | ❌ | 新分类固定挂第一个分组；分组调整只能在前端「编辑导航」 |
-| 重命名分类 | ❌（MCP 无接口） | 用新名字 `update_note` 逐篇改；旧分类在前端删 |
-| 读取采集时间 | ❌ | 用 `get_note` 里的「更新」时间；需要快照时间就在正文写明 |
+| 删除笔记 | ❌ 仍无接口 | `update_note` 传 `status: "archived"`；真删请用户在前端操作 |
+| 批量创建 / 批量更新 | ❌ 仍无接口 | 逐条调用；批量导入的次序与去重见 `knowledge-management.md` |
+| 按标签 / 状态 / 类型筛选 | ✅ | `search_notes_advanced` 的 `tag` / `status` / `type` |
+| 只找孤立的笔记 | ✅ | `search_notes_advanced` 的 `has_links: false`，或 `find_orphan_notes` |
+| 列出整库并翻页 | ✅ | `list_notes` + `cursor`（每页 ≤50，稳定不重不漏） |
+| 改名 / 删除分类、标签 | ✅ | `manage_categories` / `manage_tags` |
+| 建立 / 删除两篇之间的关系 | ✅ | `link_notes` / `unlink_notes`（按 ID） |
+| 查双向关联 | ✅ | `get_related_notes`（出+入）或 `get_backlinks`（只入） |
+| 失效链接（写了标题但目标不存在） | ✅ | `find_broken_links` |
+| 找重复笔记 | ✅ | `find_duplicate_notes` |
+| 知识库总体情况 | ✅ | `get_knowledge_stats` |
+| 局部图谱 | ✅ | `get_note_graph`（1–2 层，节点 ≤80） |
+| 移动分类分组 | ❌ | 分组调整只能在前端「编辑导航」 |
+| 读取采集时间 | ❌ | 用 `get_note` 里的「更新」时间 |
 
 ## 返回结构
 
@@ -163,9 +319,9 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 }
 ```
 
-- 业务失败（缺 title 等）：`result.isError === true`，`content[0].text` 是原因。
+- 业务失败（缺 title、关联目标不存在等）：`result.isError === true`，`content[0].text` 是原因。
 - 协议层错误（未知工具、方法不存在）：顶层 `error` 字段。
-- 所有工具返回的都是**一段纯文本**，没有结构化字段。要拿 id 只能从文本里解析 `id：` 后面那串。
+- 所有工具返回的都是**一段纯文本**，没有结构化字段。要拿 id 只能从文本里解析 `id：` / `id: ` 后面那串。
 
 ## curl 自检
 
@@ -180,7 +336,7 @@ curl -s -X POST "$URL" -H 'content-type: application/json' \
 
 # 只读验证 key + 数据库都能通
 curl -s -X POST "$URL" -H 'content-type: application/json' \
-  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_categories","arguments":{}}}'
+  -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_knowledge_stats","arguments":{}}}'
 ```
 
 也可以直接跑 `scripts/check-mcp.sh`（握手 + 工具清单）或 `scripts/health-check.sh`（含只读调用）。
@@ -192,8 +348,10 @@ curl -s -X POST "$URL" -H 'content-type: application/json' \
 | 401 | 密钥不对，或刚点过「重新生成密钥」—— 回设置页复制新地址 |
 | 405 | 用了 GET；只支持 POST |
 | 客户端一直「连接中」 | 客户端选成了 SSE 类型。改选 Streamable HTTP / HTTP |
-| `tools/list` 为空 | 服务端版本过旧，重新部署 Worker |
+| `tools/list` 只有 5 个 | 服务端还是 1.x，重新部署 Worker（2.0 才有新工具） |
 | 写入成功但列表看不到 | 列表按「更新」倒序时在最前；若在某分类下，切到「全部笔记」 |
-| 分类没生效 | `category` 传成了 id；本服务只认名字 |
+| 分类没生效 | `category` 传成了 id；本服务只认名字（筛选参数才接受 id） |
 | 标签少了 | 超过 12 个被截断；或某个名字是空串 / 只有 `#` |
 | `source_url` 没存上 | 不是 http(s)，被 `safeUrl` 丢弃了（`ftp:`、`file:`、相对路径都不行） |
+| 搜不到刚写的词 | 索引是写入时同步的；若刚迁移过数据库且没回填，先跑一次 `npm run reindex`（回填前搜索会自动走 LIKE，功能不坏） |
+| `link_notes` 报 `target_not_found` | 目标 id 抄错了，或那篇已被删除；用 `search_notes_advanced` 重新拿 id |

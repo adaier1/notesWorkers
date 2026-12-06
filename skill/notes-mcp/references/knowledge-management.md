@@ -1,6 +1,6 @@
 # 知识库维护
 
-八个维护模式，全部只用现有五个工具。每个模式都标了**能做什么 / 不能做什么**，做不到的部分老实说，不要假装。
+八个维护模式。2.0 起工具有 19 个：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）+ 新 14 个（`search_notes_advanced` `list_notes` `list_tags` `manage_tags` `manage_categories` `link_notes` `unlink_notes` `get_backlinks` `get_related_notes` `get_note_graph` `find_orphan_notes` `find_broken_links` `get_knowledge_stats` `find_duplicate_notes`）。每个模式都标了**能做什么 / 不能做什么**，做不到的部分老实说，不要假装。
 
 先记住两个基础设施限制：
 
@@ -15,14 +15,15 @@
 **触发**：「我之前存过 X 吗」「找一下关于 Docker 部署的笔记」「有没有讲 Cloudflare 的」
 
 ```
-search_notes(query)  →（需要细节时）get_note(id)
+search_notes_advanced(q)  →（需要细节时）get_note(id)
+# 没有新工具时才退回：search_notes(query)
 ```
 
 做法：
 
-1. 从用户的话里提 1–3 个**检索词**，不要用整句（`LIKE` 子串匹配，中文不分词）。
-   - 「我之前存过的那个把 PDF 转 Markdown 的工具」→ `markitdown`、`pdf markdown`
-2. 知道大概分类就带上 `category`，能把噪声砍一半。
+1. 从用户的话里提 1–3 个**检索词**，不要用整句。中文按字命中，所以「PDF 转 Markdown 的工具」直接搜 `PDF Markdown` 就行；英文会按前缀匹配，`markit` 也能命中 `markitdown`。
+2. **能用筛选就用筛选**（这是 2.0 最大的变化）：知道分类带 `category`、知道标签带 `tag`、只想要文档带 `type=doc`、不想看归档带 `status=active`、只找有关联的带 `has_links=true`。组合起来噪声能砍大半。
+3. 结果 > 5 条时**不要一次全列**：先给前 5 条 + 「还有 N 条」，用户要看再 `cursor` 翻下一页。
 3. 结果 ≤ 5 条：直接列「标题 · 分类 · 更新日期 · id」，问要不要展开哪篇。
 4. 结果 > 5 条：列前 5 条 + 「还有 N 条」，不要一次糊 30 条给用户。
 5. 一条没有：换同义词再搜一次（`Docker` → `容器`），仍没有就说没有，并给一个「要不要现在建一篇」的选项。
@@ -110,10 +111,13 @@ search → get_note → 定位要改的句子 → 改 → update_note → get_no
 **B. 用户要求「把这几篇串起来」** —— 事后补链：
 
 ```
-search_notes(主题词) → 挑真正相关的 2–5 篇 → get_note 核对标题 → update_note(各篇完整正文)
+search_notes_advanced(主题词) → get_related_notes(id) 看现状 → 挑真正相关的 2–5 篇
+  → get_note 核对标题 → update_note(各篇完整正文)
 ```
 
-- 判断相关靠内容，不靠标签名相同 —— 标签没法筛。
+- 判断相关靠内容：候选可以用 `tag` / `type` 先筛一遍，但**最终看正文**，别只看标签相同就链。
+- 已经知道要哪两篇、只想加一条「相关 / 补充 / 上下游」关系时，用 `link_notes` 更省事：按 ID 存、不动正文、还能标 `relation_type`。
+- 补链前先 `get_related_notes`，避免重复建同一条关系（幂等，但白跑）。
 - 只用 `[[标题]]` 的形式补：在正文相关处就地链；要单独列就在末尾加
 
   ```markdown
@@ -131,7 +135,18 @@ search_notes(主题词) → 挑真正相关的 2–5 篇 → get_note 核对标�
 
 ## 6. 分类整理
 
-见 `category-rules.md` 的「治理」两节。流程固定为：`list_categories` → 出问题清单 → 用户确认 → 分批 `update_note` → 复核。
+见 `category-rules.md` 的「治理」两节。流程固定为：`list_tags`（带 id 与篇数）→ 出问题清单 → 用户确认 → 分批处理 → 复核。
+
+能直接改结构了（2.0）：
+
+| 动作 | 工具 |
+| --- | --- |
+| 标签改名 / 删除 | `manage_tags { action: "rename" \| "delete", id, name? }` |
+| 分类改名 / 删除 | `manage_categories { action: "rename" \| "delete", id, name? }`（删分类不删笔记，变未分类） |
+| 新建标签 / 分类 | `manage_tags` / `manage_categories` 的 `create` |
+| 把某篇归到分类 | 仍然 `update_note { id, categories: [...] }`（**整体替换**） |
+
+改名会重建受影响笔记的搜索索引，所以改完标签名搜索才准；删除标签只是摘掉标签本身。
 
 因为写入时默认不传 `category`，侧栏的「未分类」（虚拟入口，`category_id` 为空）会攒下一批笔记。用户说「整理分类」时通常就是整这批 —— 先按主题出「篇数 + 建议分类」，等确认后分批改，不要自己先动。
 
@@ -143,13 +158,21 @@ search_notes(主题词) → 挑真正相关的 2–5 篇 → get_note 核对标�
 
 **触发**：「哪些笔记该更新了」「检查下知识库质量」
 
-**抽样，不普查**。全库审查在这个接口下不现实（拿不到全量）。
+**能翻页了，但仍然抽样**。`list_notes` 支持游标翻页（每页 ≤50），可以按 `status` / `type` / 时间范围圈出候选，不必再靠 `limit: 50` 一次拉完。
 
 ```
-search_notes(空 query, limit 50)  → 按下面的清单挑 5–10 篇 → get_note 核对 → 出报告
+list_notes(status: "active", limit: 50) / search_notes_advanced(from: "2025-01-01")
+  → 按下面的清单挑 5–10 篇 → get_note 核对 → 出报告
 ```
 
-先看用户指定的分类；没指定就看最近 50 篇里更新最久的、或者最近刚加的。
+先看用户指定的分类；没指定就看最近一批里更新最久的、或者最近刚加的。
+
+**三个现成的体检入口**（比逐篇翻更快，先跑它们再决定要不要细看）：
+
+- `find_orphan_notes` —— 完全没有关联的笔记（通常是「存了但一直没用上」的）。
+- `find_broken_links` —— 正文写了 `[[标题]]` 却链不上的（页面显示「未找到」）。
+- `find_duplicate_notes` —— 标题或原文链接重复的。
+- `get_knowledge_stats` —— 一篇汇报就能说清「库里有多少篇、关联多少、孤立多少、失效多少」。
 
 **检查清单**：
 
@@ -194,7 +217,7 @@ search_notes(空 query, limit 50)  → 按下面的清单挑 5–10 篇 → get_
 **批量维护**（同一动作套到多篇）：
 
 ```
-1. 先用 search_notes 圈定范围，把 id 列表给用户确认
+1. 先用 search_notes_advanced / list_notes 圈定范围（筛分类、标签、类型、状态），把 id 列表给用户确认
 2. 每批 5 篇，逐篇 get_note → 改 → update_note
 3. 每批结束报「5/12 完成」，有失败的单列
 4. 结束给「改了哪些、哪些没动」
@@ -213,7 +236,11 @@ search_notes(空 query, limit 50)  → 按下面的清单挑 5–10 篇 → get_
 | 补充 | `search` → `get_note` → `update_note` → `get_note` |
 | 修订 | `search` → `get_note` → `update_note` → `get_note` |
 | 查重 | `search` ×2–3 → `get_note` ×≤3 → 报告 |
-| 关联 | `search` → 挑 2–5 篇 → `get_note` 核标题 → `update_note` ×N（只写一处，反链自动） |
-| 分类整理 | `list_categories` → 报告 → `update_note` ×N |
+| 关联（正文） | `search_notes_advanced` → 挑 2–5 篇 → `get_note` 核标题 → `update_note` ×N（只写一处，反链自动） |
+| 关联（标类型 / 不动正文） | `link_notes` → `get_related_notes` 复核 |
+| 反链 / 图谱 | `get_backlinks` / `get_related_notes` / `get_note_graph` |
+| 孤立 / 失效 | `find_orphan_notes` / `find_broken_links` |
+| 统计 | `get_knowledge_stats` |
+| 分类整理 | `list_tags` / `list_categories` → 报告 → `manage_tags` / `manage_categories` / `update_note` ×N |
 | 审查 | `search_notes(空)` → `get_note` ×≤10 → 报告 |
 | 批量 | 循环 `create_note` / `update_note`，逐条校验 |
