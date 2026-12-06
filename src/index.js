@@ -4,6 +4,34 @@
  * 环境变量：SESSION_SECRET（会话签名密钥）
  * 初始账号：admin / admin123（首次登录自动写入 D1，登录后可在「设置」修改）
  */
+import {
+  searchNotes,
+  indexNote,
+  removeFromIndex,
+  reindexBatch,
+  ftsReady,
+  SEARCH_SORTS,
+} from './search.js';
+import {
+  RELATION_TYPES,
+  getNoteLinks,
+  linkNotes,
+  unlinkNotes,
+  syncNoteLinks,
+  detachNote,
+  noteGraph,
+  knowledgeStats,
+  findOrphanNotes,
+  findBrokenLinks,
+  findDuplicateNotes,
+  dedupeLinks,
+  rebuildAllLinks,
+  notesUsingTag,
+  notesUsingCategory,
+  linkCountsFor,
+  parseRefs,
+} from './links.js';
+
 const enc = new TextEncoder();
 const COOKIE_NAME = 'ns_session';
 const SESSION_TTL = 60 * 60 * 24 * 30; // 30 天
@@ -305,9 +333,33 @@ async function setNoteCategories(env, noteId, ids) {
   return valid;
 }
 
+/* 标签双写：notes.tags(JSON) 仍是权威（旧客户端/旧导出格式兼容），
+   note_tags 只是让「按标签筛笔记」「标签计数」能用索引查，不再全表 LIKE。 */
+async function setNoteTags(env, noteId, ids) {
+  const want = [...new Set((Array.isArray(ids) ? ids : []).map((v) => String(v || '').trim()).filter(Boolean))]
+    .slice(0, 24);
+  try {
+    const ts = nowISO();
+    const stmts = [env.DB.prepare('DELETE FROM note_tags WHERE note_id = ?').bind(noteId)];
+    want.forEach((tid) =>
+      stmts.push(
+        env.DB.prepare('INSERT OR IGNORE INTO note_tags (note_id, tag_id, created_at) VALUES (?, ?, ?)').bind(
+          noteId,
+          tid,
+          ts,
+        ),
+      ),
+    );
+    await env.DB.batch(stmts);
+  } catch (e) {
+    // 还没跑 0004 迁移时不影响保存本身
+    console.error('[note_tags]', e && e.message);
+  }
+  return want;
+}
+
 /* 请求体里的分类：优先 category_ids 数组，兼容旧字段 category_id 单值 */
-function readCatInput(body) {
-  if (body && body.category_ids !== undefined) {
+function readCatInput(body) {  if (body && body.category_ids !== undefined) {
     return Array.isArray(body.category_ids) ? body.category_ids : [];
   }
   if (body && body.category_id !== undefined) {
@@ -340,18 +392,45 @@ async function handleApi(request, env, url) {
     if (method === 'POST' && !id) return updateSettings(request, env, session, url);
     if (method === 'POST' && id === 'mcp-key') return rotateMcpKey(env, url);
   }
-  if (resource === 'bootstrap' && method === 'GET') return handleBootstrap(env);
+  if (resource === 'bootstrap' && method === 'GET') return handleBootstrap(env, url);
+
+  /* ---------------------------- 2.0 搜索与关联 ---------------------------- */
+  if (resource === 'search' && method === 'GET') return handleSearch(request, env, url);
+  if (resource === 'stats' && method === 'GET') return json(await knowledgeStats(env));
+  if (resource === 'graph' && method === 'GET') return handleGraph(env, url);
+  if (resource === 'insights' && method === 'GET') return handleInsights(env, url);
+  if (resource === 'tags' && method === 'GET') return listTagsApi(env);
+
+  if (resource === 'links') {
+    if (method === 'POST') return handleLinkCreate(request, env);
+    if (method === 'DELETE') return handleLinkDelete(env, url);
+  }
+
+  if (resource === 'admin') {
+    if (id === 'reindex' && method === 'POST') return handleReindex(env, url);
+    if (id === 'links' && method === 'POST') return handleRebuildLinks(env, url);
+    if (id === 'dedupe' && method === 'POST') return json(await dedupeLinks(env));
+  }
 
   if (resource === 'notes') {
-    if (method === 'GET' && !id) return listNotes(env);
+    if (method === 'GET' && !id) return listNotes(env, url);
     if (method === 'POST' && !id) return saveNote(request, env, null);
+    if (method === 'GET' && id && action === 'links') return json(await getNoteLinks(env, id));
     if (method === 'GET' && id) return getNote(env, id);
     if (method === 'PATCH' && id) return saveNote(request, env, id);
     if (method === 'DELETE' && id) {
       await env.DB.batch([
         env.DB.prepare('DELETE FROM note_categories WHERE note_id = ?').bind(id),
+        env.DB.prepare('DELETE FROM note_tags WHERE note_id = ?').bind(id),
         env.DB.prepare('DELETE FROM notes WHERE id = ?').bind(id),
       ]);
+      // 它作为来源的关联一并删掉；指向它的关联保留 → 由「失效关联」检测暴露出来
+      try {
+        await detachNote(env, id);
+        await removeFromIndex(env, id);
+      } catch (e) {
+        console.error('[delete cleanup]', e && e.message);
+      }
       return json({ ok: true });
     }
   }
@@ -480,17 +559,18 @@ function clearFailures(ip) {
   failures.delete(ip);
 }
 
-async function handleBootstrap(env) {
+async function handleBootstrap(env, url) {
   await ensureSeed(env);
+  // lean=1：不返回正文（本站前端用这个，10k 篇时首屏不再是几十 MB）
+  const lean = url && /^(1|true)$/i.test(url.searchParams.get('lean') || '');
+  const cols = lean
+    ? 'id, title, excerpt, category_id, tags, kind, status, pinned, source_url, word_count, created_at, updated_at'
+    : 'id, title, content, excerpt, category_id, tags, kind, status, pinned, source_url, word_count, created_at, updated_at';
   const [groups, categories, tags, notes, noteCats] = await env.DB.batch([
     env.DB.prepare('SELECT * FROM nav_groups ORDER BY sort ASC, created_at ASC'),
     env.DB.prepare('SELECT * FROM categories ORDER BY sort ASC, created_at ASC'),
     env.DB.prepare('SELECT * FROM tags ORDER BY sort ASC, created_at ASC'),
-    env.DB.prepare(
-      `SELECT id, title, content, excerpt, category_id, tags, kind, status, pinned,
-              source_url, word_count, created_at, updated_at
-         FROM notes ORDER BY updated_at DESC`,
-    ),
+    env.DB.prepare(`SELECT ${cols} FROM notes ORDER BY updated_at DESC`),
     env.DB.prepare('SELECT note_id, category_id FROM note_categories ORDER BY sort ASC, rowid ASC'),
   ]);
   const catMap = new Map();
@@ -504,27 +584,257 @@ async function handleBootstrap(env) {
     categories: categories.results || [],
     tags: tags.results || [],
     notes: (notes.results || []).map((n) => withCats(n, catMap)),
+    lean,
   });
 }
 
-async function listNotes(env) {
+async function listNotes(env, url) {
+  const lean = url && /^(1|true)$/i.test(url.searchParams.get('lean') || '');
+  const cols = lean
+    ? 'id, title, excerpt, category_id, tags, kind, status, pinned, source_url, word_count, created_at, updated_at'
+    : 'id, title, content, excerpt, category_id, tags, kind, status, pinned, source_url, word_count, created_at, updated_at';
   const [{ results }, catMap] = await Promise.all([
-    env.DB.prepare(
-      `SELECT id, title, content, excerpt, category_id, tags, kind, status, pinned,
-              source_url, word_count, created_at, updated_at
-         FROM notes ORDER BY updated_at DESC`,
-    ).all(),
+    env.DB.prepare(`SELECT ${cols} FROM notes ORDER BY updated_at DESC`).all(),
     noteCategoryMap(env),
   ]);
-  return json({ notes: (results || []).map((n) => withCats(n, catMap)) });
+  return json({ notes: (results || []).map((n) => withCats(n, catMap)), lean });
 }
 
 async function getNote(env, id) {
   const row = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
   if (!row) return json({ error: 'not_found' }, 404);
   const ids = await noteCategoryIds(env, id);
-  return json({ note: { ...row, tags: parseTags(row.tags), category_ids: ids } });
+  let links = { out: [], back: [], broken: [], counts: { out: 0, back: 0, broken: 0 } };
+  try {
+    links = await getNoteLinks(env, id);
+  } catch (e) {
+    console.error('[getNote links]', e && e.message);
+  }
+  return json({ note: { ...row, tags: parseTags(row.tags), category_ids: ids, links } });
 }
+
+/* ------------------------- 2.0：搜索 / 图谱 / 统计接口 ------------------------- */
+
+/* 搜索限流：单 isolate 内存滑动窗口，够挡住脚本刷接口；单用户正常用不会触发。
+   上限可用环境变量 SEARCH_RATE_LIMIT 调整（压测/本地测试会调高）。 */
+const SEARCH_WINDOW_MS = 60 * 1000;
+const searchBuckets = new Map();
+
+function searchRateLimited(env, ip) {
+  const max = Math.max(Number(env && env.SEARCH_RATE_LIMIT) || 120, 1);
+  const now = Date.now();
+  const rec = searchBuckets.get(ip);
+  if (!rec || now > rec.reset) {
+    searchBuckets.set(ip, { n: 1, reset: now + SEARCH_WINDOW_MS });
+    return 0;
+  }
+  rec.n += 1;
+  if (rec.n > max) return Math.max(1, Math.ceil((rec.reset - now) / 1000));
+  return 0;
+}
+
+function splitParams(url, key) {
+  const out = [];
+  url.searchParams.getAll(key).forEach((v) => {
+    String(v)
+      .split(',')
+      .forEach((s) => {
+        const t = s.trim();
+        if (t) out.push(t);
+      });
+  });
+  return out;
+}
+
+/* 筛选参数既接受 id 也接受名字（名字按不区分大小写匹配） */
+async function resolveIdOrName(env, table, values) {
+  if (!values.length) return [];
+  const ids = [];
+  const names = [];
+  for (const v of values) {
+    if (/^[0-9a-fA-F-]{8,40}$/.test(v)) ids.push(v);
+    else names.push(v.toLowerCase());
+  }
+  if (names.length) {
+    const { results } = await env.DB.prepare(
+      `SELECT id FROM ${table} WHERE lower(name) IN (${names.map(() => '?').join(',')})`,
+    )
+      .bind(...names)
+      .all();
+    (results || []).forEach((r) => ids.push(r.id));
+  }
+  return [...new Set(ids)];
+}
+
+/* 给结果补上标签 / 分类（前端卡片直接用，避免 N+1） */
+async function enrichNoteMeta(env, ids) {
+  const list = [...new Set((ids || []).filter(Boolean))];
+  const map = new Map();
+  if (!list.length) return map;
+  const marks = list.map(() => '?').join(',');
+  try {
+    const [tagRes, catRes] = await env.DB.batch([
+      env.DB.prepare(
+        `SELECT nt.note_id, t.id, t.name, t.hue FROM note_tags nt JOIN tags t ON t.id = nt.tag_id
+          WHERE nt.note_id IN (${marks}) ORDER BY t.sort`,
+      ).bind(...list),
+      env.DB.prepare(
+        `SELECT nc.note_id, c.id, c.name FROM note_categories nc JOIN categories c ON c.id = nc.category_id
+          WHERE nc.note_id IN (${marks}) ORDER BY nc.sort`,
+      ).bind(...list),
+    ]);
+    list.forEach((id) => map.set(id, { tags: [], categories: [] }));
+    (tagRes.results || []).forEach((r) => {
+      const slot = map.get(r.note_id);
+      if (slot) slot.tags.push({ id: r.id, name: r.name, hue: r.hue });
+    });
+    (catRes.results || []).forEach((r) => {
+      const slot = map.get(r.note_id);
+      if (slot) slot.categories.push({ id: r.id, name: r.name });
+    });
+  } catch (e) {
+    console.error('[enrich]', e && e.message);
+  }
+  return map;
+}
+
+async function handleSearch(request, env, url) {
+  const ip = request.headers.get('cf-connecting-ip') || 'local';
+  const retry = searchRateLimited(env, ip);
+  if (retry) {
+    return json({ error: 'rate_limited', message: '搜索太频繁，请稍后再试', retry_after: retry }, 429, {
+      'retry-after': String(retry),
+    });
+  }
+
+  const p = url.searchParams;
+  const pinnedRaw = p.get('pinned');
+  const linksRaw = p.get('has_links');
+  const opts = {
+    q: p.get('q') || '',
+    categoryIds: await resolveIdOrName(env, 'categories', splitParams(url, 'category')),
+    tagIds: await resolveIdOrName(env, 'tags', splitParams(url, 'tag')),
+    kind: splitParams(url, 'type').filter((k) => KINDS.includes(k)),
+    status: splitParams(url, 'status').filter((s) => STATUSES.includes(s)),
+    pinned: pinnedRaw === '1' ? 1 : pinnedRaw === '0' ? 0 : undefined,
+    hasLinks: linksRaw === '1' ? 1 : linksRaw === '0' ? 0 : undefined,
+    from: String(p.get('from') || '').slice(0, 32),
+    to: String(p.get('to') || '').slice(0, 32),
+    timeField: p.get('time') === 'created' ? 'created' : 'updated',
+    sort: SEARCH_SORTS.includes(p.get('sort')) ? p.get('sort') : '',
+    cursor: p.get('cursor') || '',
+    limit: p.get('limit') || 20,
+    withTotal: p.get('with_total') !== '0',
+  };
+
+  let data;
+  try {
+    data = await searchNotes(env, opts);
+  } catch (e) {
+    console.error('[search]', e && e.stack ? e.stack : e);
+    return json({ error: 'search_failed', message: String((e && e.message) || e) }, 500);
+  }
+
+  const meta = await enrichNoteMeta(env, data.results.map((r) => r.id));
+  const results = data.results.map((r) => {
+    const extra = meta.get(r.id) || { tags: [], categories: [] };
+    return { ...r, tags: extra.tags, categories: extra.categories };
+  });
+
+  return json({
+    results,
+    total: data.total,
+    nextCursor: data.nextCursor,
+    hasMore: data.hasMore,
+    backend: data.backend,
+    sort: data.sort,
+    terms: data.terms,
+    query: { q: opts.q, categories: opts.categoryIds, tags: opts.tagIds, kind: opts.kind, status: opts.status },
+  });
+}
+
+async function handleGraph(env, url) {
+  const id = String(url.searchParams.get('id') || '').trim();
+  if (!id) return json({ error: 'missing_id', message: '缺少 id' }, 400);
+  const depth = Number(url.searchParams.get('depth') || 1);
+  const limit = Number(url.searchParams.get('limit') || 40);
+  const data = await noteGraph(env, { id, depth, limit });
+  if (data.error) return json(data, data.error === 'not_found' ? 404 : 400);
+  return json(data);
+}
+
+async function handleInsights(env, url) {
+  const kind = String(url.searchParams.get('kind') || 'all');
+  const limit = Number(url.searchParams.get('limit') || 50);
+  const out = {};
+  if (kind === 'all' || kind === 'orphans') out.orphans = await findOrphanNotes(env, { limit });
+  if (kind === 'all' || kind === 'broken') out.broken = await findBrokenLinks(env, { limit });
+  if (kind === 'all' || kind === 'duplicates') out.duplicates = await findDuplicateNotes(env, { limit });
+  return json(out);
+}
+
+async function listTagsApi(env) {
+  return json(await tagCatalog(env));
+}
+
+async function tagCatalog(env) {
+  const [tagRes, catRes] = await env.DB.batch([
+    env.DB.prepare(
+      `SELECT t.id, t.name, t.hue, t.sort, COUNT(nt.note_id) AS note_count
+         FROM tags t LEFT JOIN note_tags nt ON nt.tag_id = t.id
+        GROUP BY t.id ORDER BY t.sort ASC, t.name ASC`,
+    ),
+    env.DB.prepare(
+      `SELECT c.id, c.group_id, c.name, c.icon, c.sort, COUNT(nc.note_id) AS note_count
+         FROM categories c LEFT JOIN note_categories nc ON nc.category_id = c.id
+        GROUP BY c.id ORDER BY c.sort ASC, c.name ASC`,
+    ),
+  ]);
+  return { tags: tagRes.results || [], categories: catRes.results || [] };
+}
+
+async function handleLinkCreate(request, env) {
+  const body = await request.json().catch(() => ({}));
+  const source = body.source || body.source_note_id || body.from;
+  const target = body.target || body.target_note_id || body.to;
+  const res = await linkNotes(env, {
+    source,
+    target,
+    relation: body.relation || body.relation_type || 'related',
+    label: body.label || '',
+  });
+  if (res.error) return json(res, 400);
+  return json(res, 201);
+}
+
+async function handleLinkDelete(env, url) {
+  const source = url.searchParams.get('source') || url.searchParams.get('source_note_id');
+  const target = url.searchParams.get('target') || url.searchParams.get('target_note_id');
+  const relation = url.searchParams.get('relation');
+  const res = await unlinkNotes(env, { source, target, relation });
+  if (res.error) return json(res, 400);
+  return json(res);
+}
+
+/** 重建索引：FTS（正文）与 note_links（[[标题]]），可分页重复跑 */
+async function handleReindex(env, url) {
+  const offset = Number(url.searchParams.get('offset') || 0);
+  const limit = Number(url.searchParams.get('limit') || 200);
+  const what = String(url.searchParams.get('what') || 'all');
+
+  const out = {};
+  if (what === 'all' || what === 'fts') out.fts = await reindexBatch(env, { offset, limit });
+  if (what === 'all' || what === 'links') out.links = await rebuildAllLinks(env, { offset, limit });
+  out.fts_ready = await ftsReady(env);
+  return json(out);
+}
+
+async function handleRebuildLinks(env, url) {
+  const offset = Number(url.searchParams.get('offset') || 0);
+  const limit = Number(url.searchParams.get('limit') || 200);
+  return json(await rebuildAllLinks(env, { offset, limit }));
+}
+
 
 async function insertNote(
   env,
@@ -554,6 +864,9 @@ async function insertNote(
     )
     .run();
   await setNoteCategories(env, id, category_ids);
+  await setNoteTags(env, id, tags);
+  await indexNote(env, id);
+  await syncNoteLinks(env, id);
   return env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
 }
 
@@ -633,6 +946,15 @@ async function saveNote(request, env, id) {
 
   // 分类放在正文更新之后写，避免关联表校验失败把正文也回滚掉
   const ids = await setNoteCategories(env, id, keepCatIds);
+  await setNoteTags(env, id, parseTags(next.tags));
+
+  // 搜索索引 + 正文里的 [[标题]] → note_links（失败不影响本次保存）
+  try {
+    await indexNote(env, id);
+    await syncNoteLinks(env, id);
+  } catch (e) {
+    console.error('[index/link sync]', e && e.message);
+  }
 
   const row = await env.DB.prepare('SELECT * FROM notes WHERE id = ?').bind(id).first();
   return json({ note: { ...row, tags: parseTags(row.tags), category_ids: ids } });
@@ -685,6 +1007,11 @@ async function updateCategory(request, env, id) {
       id,
     )
     .run();
+  // 分类名进了 FTS（cats 列），改名后刷新受影响笔记的索引
+  if (body.name !== undefined && String(body.name).trim() && String(body.name).trim() !== current.name) {
+    const ids = await notesUsingCategory(env, id);
+    for (const nid of ids) await indexNote(env, nid);
+  }
   const row = await env.DB.prepare('SELECT * FROM categories WHERE id = ?').bind(id).first();
   return json({ category: row });
 }
@@ -758,6 +1085,10 @@ async function updateTag(request, env, id) {
       id,
     )
     .run();
+  if (body.name !== undefined && String(body.name).trim().replace(/^#/, '') !== current.name) {
+    const ids = await notesUsingTag(env, id);
+    for (const nid of ids) await indexNote(env, nid);
+  }
   return json({ ok: true });
 }
 
@@ -769,9 +1100,18 @@ async function deleteTag(env, id) {
     const kept = parseTags(row.tags).filter((t) => t !== id);
     return env.DB.prepare('UPDATE notes SET tags = ? WHERE id = ?').bind(JSON.stringify(kept), row.id);
   });
+  stmts.push(env.DB.prepare('DELETE FROM note_tags WHERE tag_id = ?').bind(id));
   stmts.push(env.DB.prepare('DELETE FROM tags WHERE id = ?').bind(id));
   await env.DB.batch(stmts);
-  return json({ ok: true });
+  // 标签名从索引里消失，相关笔记重建（失败不影响删除）
+  for (const row of results || []) {
+    try {
+      await indexNote(env, row.id);
+    } catch (e) {
+      console.error('[deleteTag reindex]', e && e.message);
+    }
+  }
+  return json({ ok: true, affected: (results || []).length });
 }
 
 async function reorderNav(request, env) {
@@ -958,6 +1298,181 @@ const MCP_TOOLS = [
     title: '列出分类与标签',
     description: '返回现有分类和标签及各自笔记数量，写入前可先看有哪些分类可用。',
     inputSchema: { type: 'object', properties: {} },
+  },
+  /* ------------------------- 2.0 新增工具（旧工具保持不动） ------------------------- */
+  {
+    name: 'search_notes_advanced',
+    title: '高级搜索',
+    description:
+      '服务端全文搜索（中文按字、英文按词，支持标题优先、相关度排序）。可按分类/标签/类型/状态/置顶/时间/是否有关系组合筛选，游标分页。默认不返回正文，只给标题、摘要片段与命中词。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        q: { type: 'string', description: '关键词，支持中英文混排；短语用英文双引号包裹' },
+        category: { type: 'string', description: '分类名或 id，多个用英文逗号分隔' },
+        tag: { type: 'string', description: '标签名或 id，多个用英文逗号分隔' },
+        type: { type: 'string', description: '类型，逗号分隔：doc/code/idea/todo/clip' },
+        status: { type: 'string', description: '状态，逗号分隔：active/draft/archived' },
+        pinned: { type: 'boolean', description: '只返回置顶 / 只看非置顶（不传=不限）' },
+        from: { type: 'string', description: '起始时间（ISO，按更新时间）' },
+        to: { type: 'string', description: '结束时间（ISO，按更新时间）' },
+        time: { type: 'string', enum: ['updated', 'created'], description: 'from/to 作用在哪个时间字段' },
+        has_links: { type: 'boolean', description: '只返回有关联的笔记（false = 只看孤立的）' },
+        sort: { type: 'string', enum: ['relevance', 'updated', 'created'], description: '默认 relevance（无关键词时 updated）' },
+        limit: { type: 'number', description: '每页条数，默认 10，最大 50' },
+        cursor: { type: 'string', description: '翻页游标，用上次返回的 nextCursor' },
+      },
+    },
+  },
+  {
+    name: 'list_notes',
+    title: '列出笔记',
+    description: '按条件列出笔记（不含正文），适合盘点、按分类/标签浏览、配合分页做批量处理。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        category: { type: 'string', description: '分类名或 id' },
+        tag: { type: 'string', description: '标签名或 id' },
+        type: { type: 'string', description: '类型，逗号分隔' },
+        status: { type: 'string', description: '状态，逗号分隔' },
+        sort: { type: 'string', enum: ['updated', 'created'], description: '默认 updated' },
+        limit: { type: 'number', description: '默认 20，最大 50' },
+        cursor: { type: 'string', description: '翻页游标' },
+      },
+    },
+  },
+  {
+    name: 'list_tags',
+    title: '列出标签',
+    description: '返回所有标签（含笔记数、色相）和分类（含笔记数），用于筛选和整理。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'manage_tags',
+    title: '管理标签',
+    description: '新建 / 改名 / 删除标签。删除只影响标签本身，不删笔记。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'rename', 'delete'], description: '操作' },
+        id: { type: 'string', description: 'rename / delete 时必填' },
+        name: { type: 'string', description: 'create / rename 时的名称（可带 #）' },
+        hue: { type: 'number', description: '色相 0-359，可选' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'manage_categories',
+    title: '管理分类',
+    description: '新建 / 改名 / 删除分类。删除分类时，里面的笔记会变成未分类（不删笔记）。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        action: { type: 'string', enum: ['create', 'rename', 'delete'], description: '操作' },
+        id: { type: 'string', description: 'rename / delete 时必填' },
+        name: { type: 'string', description: 'create / rename 时的名称' },
+        group: { type: 'string', description: 'create 时可指定所属分组名，默认第一个分类分组' },
+      },
+      required: ['action'],
+    },
+  },
+  {
+    name: 'link_notes',
+    title: '建立关联',
+    description:
+      '在两篇笔记之间建立一条有向关联（按 id，稳定不丢）。relation_type：related 相关 / references 引用 / parent 上级主题 / child 子主题 / derived_from 来源于 / supplements 补充说明。同一对笔记同一类型重复调用不会产生重复记录。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source_id: { type: 'string', description: '来源笔记 id' },
+        target_id: { type: 'string', description: '目标笔记 id' },
+        relation_type: { type: 'string', description: '关联类型，默认 related' },
+        label: { type: 'string', description: '可选说明文字' },
+      },
+      required: ['source_id', 'target_id'],
+    },
+  },
+  {
+    name: 'unlink_notes',
+    title: '删除关联',
+    description: '删除两篇笔记之间的关联；不传 relation_type 时删除两者之间所有类型的手动关联。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        source_id: { type: 'string', description: '来源笔记 id' },
+        target_id: { type: 'string', description: '目标笔记 id' },
+        relation_type: { type: 'string', description: '可选，不传则全删' },
+      },
+      required: ['source_id', 'target_id'],
+    },
+  },
+  {
+    name: 'get_backlinks',
+    title: '查看反向链接',
+    description: '列出所有指向这篇笔记的其他笔记（谁引用了它），含关联类型与来源（正文解析 / 手动）。',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: '笔记 id' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'get_related_notes',
+    title: '查看关联',
+    description: '同时返回这篇笔记的出边（它关联了谁）和入边（谁关联了它），以及正文里未解析的 [[标题]]。',
+    inputSchema: {
+      type: 'object',
+      properties: { id: { type: 'string', description: '笔记 id' } },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'get_note_graph',
+    title: '局部知识图谱',
+    description: '以某篇笔记为中心取局部图谱（depth 1-2），返回节点与边，节点数量有上限，适合按需展开。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: '中心笔记 id' },
+        depth: { type: 'number', description: '展开层数 1-2，默认 1' },
+        limit: { type: 'number', description: '节点上限，默认 40，最大 80' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'find_orphan_notes',
+    title: '找孤立笔记',
+    description: '列出没有任何关联（既没引用别人，也没被别人引用）的笔记，适合补关联。',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: { type: 'number', description: '默认 20，最大 200' } },
+    },
+  },
+  {
+    name: 'find_broken_links',
+    title: '找失效关联',
+    description: '列出正文里写了 [[标题]] 但找不到目标（或目标已删除）的引用，用于修链。',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: { type: 'number', description: '默认 20，最大 200' } },
+    },
+  },
+  {
+    name: 'get_knowledge_stats',
+    title: '知识库统计',
+    description: '笔记数、关联数、孤立数、失效引用数、平均关联度、最常被引用的笔记、最活跃标签。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'find_duplicate_notes',
+    title: '找重复笔记',
+    description: '按标题（忽略大小写与首尾空白）或原文链接找出疑似重复的笔记。',
+    inputSchema: {
+      type: 'object',
+      properties: { limit: { type: 'number', description: '默认 20，最大 200' } },
+    },
   },
 ];
 
@@ -1254,6 +1769,13 @@ async function toolUpdateNote(args, env) {
     .run();
 
   if (cats) await setNoteCategories(env, id, cats.map((c) => c.id));
+  await setNoteTags(env, id, tags);
+  try {
+    await indexNote(env, id);
+    await syncNoteLinks(env, id);
+  } catch (e) {
+    console.error('[mcp index/link sync]', e && e.message);
+  }
 
   const nextTitle = args.title === undefined ? current.title : String(args.title).slice(0, 200);
   if (current.title && current.title !== nextTitle) {
@@ -1284,8 +1806,286 @@ async function toolListCategories(args, env) {
   return { text: `分类：\n${catLines}\n\n标签：${tagLines}` };
 }
 
+/* --------------------------- 2.0 新增 MCP 工具实现 --------------------------- */
+
+function splitList(v) {
+  if (Array.isArray(v)) return v.map((x) => String(x).trim()).filter(Boolean);
+  return String(v || '')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function noteLine(n, i) {
+  const cats = (n.categories || []).map((c) => c.name).join('、') || '未分类';
+  const tags = (n.tags || []).map((t) => `#${t.name}`).join(' ') || '无标签';
+  const snippet = n.snippet ? `\n   命中：${String(n.snippet).slice(0, 120)}` : '';
+  return `${i + 1}. ${n.title}（id: ${n.id}）\n   分类：${cats} · 标签：${tags} · 更新：${String(n.updated_at).slice(0, 10)}${snippet}`;
+}
+
+function searchOptsFromArgs(args) {
+  return {
+    q: String(args.q || args.query || ''),
+    categoryIds: [],
+    tagIds: [],
+    kind: splitList(args.type).filter((k) => KINDS.includes(k)),
+    status: splitList(args.status).filter((s) => STATUSES.includes(s)),
+    pinned: typeof args.pinned === 'boolean' ? (args.pinned ? 1 : 0) : undefined,
+    hasLinks: typeof args.has_links === 'boolean' ? (args.has_links ? 1 : 0) : undefined,
+    from: String(args.from || '').slice(0, 32),
+    to: String(args.to || '').slice(0, 32),
+    timeField: args.time === 'created' ? 'created' : 'updated',
+    sort: SEARCH_SORTS.includes(args.sort) ? args.sort : '',
+    cursor: String(args.cursor || ''),
+    limit: Math.min(Math.max(Number(args.limit) || 10, 1), 50),
+    withTotal: true,
+  };
+}
+
+async function toolSearchNotesAdvanced(args, env) {
+  const opts = searchOptsFromArgs(args);
+  opts.categoryIds = await resolveIdOrName(env, 'categories', splitList(args.category));
+  opts.tagIds = await resolveIdOrName(env, 'tags', splitList(args.tag));
+
+  const data = await searchNotes(env, opts);
+  if (!data.results.length) return { text: `没有找到匹配的笔记（搜索后端：${data.backend}）。` };
+
+  const meta = await enrichNoteMeta(env, data.results.map((r) => r.id));
+  const rows = data.results.map((r) => ({ ...r, ...(meta.get(r.id) || {}) }));
+  const head = `找到 ${data.total ?? rows.length} 篇（后端 ${data.backend}${data.hasMore ? '，还有下一页' : ''}）：`;
+  const tail = data.nextCursor ? `\n\n下一页游标：${data.nextCursor}` : '';
+  return { text: `${head}\n\n${rows.map(noteLine).join('\n')}${tail}` };
+}
+
+async function toolListNotesMcp(args, env) {
+  const opts = searchOptsFromArgs({ ...args, q: '' });
+  opts.categoryIds = await resolveIdOrName(env, 'categories', splitList(args.category));
+  opts.tagIds = await resolveIdOrName(env, 'tags', splitList(args.tag));
+  if (opts.sort === 'relevance') opts.sort = 'updated';
+
+  const data = await searchNotes(env, opts);
+  if (!data.results.length) return { text: '没有符合条件的笔记。' };
+  const meta = await enrichNoteMeta(env, data.results.map((r) => r.id));
+  const rows = data.results.map((r) => ({ ...r, ...(meta.get(r.id) || {}) }));
+  const tail = data.nextCursor ? `\n\n下一页游标：${data.nextCursor}` : '';
+  return { text: `共 ${data.total ?? rows.length} 篇：\n\n${rows.map(noteLine).join('\n')}${tail}` };
+}
+
+async function toolListTags(args, env) {
+  const { tags, categories } = await tagCatalog(env);
+  const tagLines = tags.map((t) => `- #${t.name}（${t.note_count} 篇，id: ${t.id}）`).join('\n') || '（还没有标签）';
+  const catLines = categories.map((c) => `- ${c.name}（${c.note_count} 篇，id: ${c.id}）`).join('\n') || '（还没有分类）';
+  return { text: `标签：\n${tagLines}\n\n分类：\n${catLines}` };
+}
+
+async function toolManageTags(args, env) {
+  const action = String(args.action || '').trim();
+  if (action === 'create') {
+    const name = String(args.name || '').trim().replace(/^#/, '');
+    if (!name) return { error: true, text: '缺少 name' };
+    const found = await env.DB.prepare('SELECT * FROM tags WHERE lower(name) = lower(?)').bind(name).first();
+    if (found) return { text: `标签已存在：#${found.name}（id: ${found.id}）` };
+    const max = await env.DB.prepare('SELECT COALESCE(MAX(sort), -1) AS m FROM tags').first();
+    const id = crypto.randomUUID();
+    const hue = Number.isFinite(Number(args.hue)) ? Number(args.hue) % 360 : Math.floor(Math.random() * 360);
+    await env.DB.prepare('INSERT INTO tags (id, name, hue, sort, created_at) VALUES (?, ?, ?, ?, ?)')
+      .bind(id, name, hue, (max?.m ?? -1) + 1, nowISO())
+      .run();
+    return { text: `已创建标签 #${name}（id: ${id}）` };
+  }
+  const id = String(args.id || '').trim();
+  if (!id) return { error: true, text: '缺少 id' };
+  const current = await env.DB.prepare('SELECT * FROM tags WHERE id = ?').bind(id).first();
+  if (!current) return { error: true, text: `没有找到 id 为 ${id} 的标签` };
+  if (action === 'rename') {
+    const name = String(args.name || '').trim().replace(/^#/, '');
+    if (!name) return { error: true, text: '缺少 name' };
+    await env.DB.prepare('UPDATE tags SET name = ? WHERE id = ?').bind(name, id).run();
+    const ids = await notesUsingTag(env, id);
+    for (const nid of ids) await indexNote(env, nid);
+    return { text: `已把标签 #${current.name} 改名为 #${name}（影响 ${ids.length} 篇笔记的索引）` };
+  }
+  if (action === 'delete') {
+    const res = await deleteTag(env, id);
+    return { text: `已删除标签 #${current.name}` };
+  }
+  return { error: true, text: `未知 action：${action}` };
+}
+
+async function toolManageCategories(args, env) {
+  const action = String(args.action || '').trim();
+  if (action === 'create') {
+    const name = String(args.name || '').trim();
+    if (!name) return { error: true, text: '缺少 name' };
+    const found = await env.DB.prepare('SELECT * FROM categories WHERE lower(name) = lower(?)').bind(name).first();
+    if (found) return { text: `分类已存在：${found.name}（id: ${found.id}）` };
+    let groupId = '';
+    if (args.group) {
+      const g = await env.DB.prepare("SELECT id FROM nav_groups WHERE kind = 'category' AND lower(name) = lower(?)")
+        .bind(String(args.group))
+        .first();
+      if (g) groupId = g.id;
+    }
+    if (!groupId) {
+      const g = await env.DB.prepare(
+        "SELECT id FROM nav_groups WHERE kind = 'category' ORDER BY sort ASC, created_at ASC LIMIT 1",
+      ).first();
+      groupId = g ? g.id : '';
+    }
+    if (!groupId) return { error: true, text: '还没有可用的分类分组，先在前端「编辑导航」里建一个' };
+    const max = await env.DB.prepare('SELECT COALESCE(MAX(sort), -1) AS m FROM categories WHERE group_id = ?')
+      .bind(groupId)
+      .first();
+    const id = crypto.randomUUID();
+    await env.DB.prepare('INSERT INTO categories (id, group_id, name, icon, sort, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+      .bind(id, groupId, name, 'folder', (max?.m ?? -1) + 1, nowISO())
+      .run();
+    return { text: `已创建分类「${name}」（id: ${id}）` };
+  }
+  const id = String(args.id || '').trim();
+  if (!id) return { error: true, text: '缺少 id' };
+  const current = await env.DB.prepare('SELECT * FROM categories WHERE id = ?').bind(id).first();
+  if (!current) return { error: true, text: `没有找到 id 为 ${id} 的分类` };
+  if (action === 'rename') {
+    const name = String(args.name || '').trim();
+    if (!name) return { error: true, text: '缺少 name' };
+    await env.DB.prepare('UPDATE categories SET name = ? WHERE id = ?').bind(name, id).run();
+    const ids = await notesUsingCategory(env, id);
+    for (const nid of ids) await indexNote(env, nid);
+    return { text: `已把分类「${current.name}」改名为「${name}」（影响 ${ids.length} 篇笔记的索引）` };
+  }
+  if (action === 'delete') {
+    await deleteCategory(env, id);
+    return { text: `已删除分类「${current.name}」，其中的笔记变成未分类` };
+  }
+  return { error: true, text: `未知 action：${action}` };
+}
+
+async function toolLinkNotes(args, env) {
+  const res = await linkNotes(env, {
+    source: args.source_id || args.source,
+    target: args.target_id || args.target,
+    relation: args.relation_type || args.relation || 'related',
+    label: args.label || '',
+  });
+  if (res.error) return { error: true, text: res.message || res.error };
+  return { text: `已建立关联：${res.source} --${res.relation}--> ${res.target}` };
+}
+
+async function toolUnlinkNotes(args, env) {
+  const res = await unlinkNotes(env, {
+    source: args.source_id || args.source,
+    target: args.target_id || args.target,
+    relation: args.relation_type || args.relation,
+  });
+  if (res.error) return { error: true, text: res.message || res.error };
+  return { text: `已删除关联（${res.removed ?? 0} 条）` };
+}
+
+function linkLine(l) {
+  const n = l.note || {};
+  const dir = l.direction === 'out' ? '→' : '←';
+  return `- ${dir} ${n.title || '（已删除）'}（id: ${n.id || l.note_id}）· ${l.relation_label || l.relation}${
+    l.origin === 'wikilink' ? ' · 正文链接' : ''
+  }`;
+}
+
+async function toolGetBacklinks(args, env) {
+  const id = String(args.id || '').trim();
+  if (!id) return { error: true, text: '缺少 id' };
+  const links = await getNoteLinks(env, id);
+  if (!links.back.length) return { text: '这篇笔记还没有被其他笔记引用。' };
+  return { text: `被 ${links.back.length} 篇笔记引用：\n${links.back.map(linkLine).join('\n')}` };
+}
+
+async function toolGetRelatedNotes(args, env) {
+  const id = String(args.id || '').trim();
+  if (!id) return { error: true, text: '缺少 id' };
+  const links = await getNoteLinks(env, id);
+  const parts = [];
+  parts.push(links.out.length ? `本文关联（${links.out.length}）：\n${links.out.map(linkLine).join('\n')}` : '本文没有主动关联其他笔记。');
+  parts.push(links.back.length ? `被关联（${links.back.length}）：\n${links.back.map(linkLine).join('\n')}` : '没有被其他笔记关联。');
+  if (links.broken.length) parts.push(`未解析引用（${links.broken.length}）：${links.broken.map((b) => `「${b.raw_title}」`).join('、')}`);
+  return { text: parts.join('\n\n') };
+}
+
+async function toolGetNoteGraph(args, env) {
+  const id = String(args.id || '').trim();
+  if (!id) return { error: true, text: '缺少 id' };
+  const g = await noteGraph(env, { id, depth: Number(args.depth) || 1, limit: Number(args.limit) || 40 });
+  if (g.error) return { error: true, text: g.message || g.error };
+  const nodes = g.nodes.map((n) => `- ${n.title}（id: ${n.id}，第 ${n.depth} 层，度 ${n.degree}）`).join('\n');
+  return {
+    text: `中心：${g.nodes.find((n) => n.id === g.root)?.title || g.root}\n节点 ${g.nodes.length} 个${g.truncated ? '（已截断）' : ''}，边 ${g.edges.length} 条\n${nodes}`,
+  };
+}
+
+async function toolFindOrphans(args, env) {
+  const rows = await findOrphanNotes(env, { limit: Number(args.limit) || 20 });
+  if (!rows.length) return { text: '没有孤立笔记，所有笔记都有至少一条关联。' };
+  return { text: `有 ${rows.length} 篇孤立笔记：\n${rows.map((n, i) => `${i + 1}. ${n.title}（id: ${n.id}）· 更新 ${String(n.updated_at).slice(0, 10)}`).join('\n')}` };
+}
+
+async function toolFindBrokenLinks(args, env) {
+  const rows = await findBrokenLinks(env, { limit: Number(args.limit) || 20 });
+  if (!rows.length) return { text: '没有失效引用，正文里的 [[标题]] 全部解析成功。' };
+  return {
+    text: `有 ${rows.length} 条失效引用：\n${rows
+      .map((r, i) => `${i + 1}. 《${r.source_title || r.source_note_id}》里的「${r.raw_title}」找不到目标`)
+      .join('\n')}`,
+  };
+}
+
+async function toolGetKnowledgeStats(args, env) {
+  const s = await knowledgeStats(env);
+  const top = s.top_referenced.length
+    ? s.top_referenced.map((n, i) => `${i + 1}. ${n.title}（被引用 ${n.c} 次）`).join('\n')
+    : '（还没有被引用的笔记）';
+  const tags = s.top_tags.length ? s.top_tags.map((t) => `#${t.name}(${t.c})`).join(' ') : '（还没有标签）';
+  return {
+    text: [
+      `笔记 ${s.notes} 篇（置顶 ${s.pinned}，归档 ${s.archived}）`,
+      `关联 ${s.links} 条，已关联笔记 ${s.linked_notes} 篇，孤立 ${s.orphan_notes} 篇，平均度 ${s.avg_degree}`,
+      `失效引用 ${s.broken_refs} 条`,
+      `分类 ${s.categories} 个，标签 ${s.tags} 个`,
+      `最常被引用：\n${top}`,
+      `最活跃标签：${tags}`,
+    ].join('\n'),
+  };
+}
+
+async function toolFindDuplicateNotes(args, env) {
+  const d = await findDuplicateNotes(env, { limit: Number(args.limit) || 20 });
+  const lines = [];
+  if (d.by_title.length) {
+    lines.push('标题重复：');
+    d.by_title.forEach((g) => lines.push(`- 「${g.key}」${g.count} 篇：${g.note_ids.join(', ')}`));
+  }
+  if (d.by_url.length) {
+    lines.push('原文链接重复：');
+    d.by_url.forEach((g) => lines.push(`- ${g.key} ${g.count} 篇：${g.note_ids.join(', ')}`));
+  }
+  return { text: lines.length ? lines.join('\n') : '没有发现重复笔记。' };
+}
+
 MCP_TOOL_MAP.create_note.run = toolCreateNote;
 MCP_TOOL_MAP.search_notes.run = toolSearchNotes;
 MCP_TOOL_MAP.get_note.run = toolGetNote;
 MCP_TOOL_MAP.update_note.run = toolUpdateNote;
 MCP_TOOL_MAP.list_categories.run = toolListCategories;
+
+/* 2.0 新工具 */
+MCP_TOOL_MAP.search_notes_advanced.run = toolSearchNotesAdvanced;
+MCP_TOOL_MAP.list_notes.run = toolListNotesMcp;
+MCP_TOOL_MAP.list_tags.run = toolListTags;
+MCP_TOOL_MAP.manage_tags.run = toolManageTags;
+MCP_TOOL_MAP.manage_categories.run = toolManageCategories;
+MCP_TOOL_MAP.link_notes.run = toolLinkNotes;
+MCP_TOOL_MAP.unlink_notes.run = toolUnlinkNotes;
+MCP_TOOL_MAP.get_backlinks.run = toolGetBacklinks;
+MCP_TOOL_MAP.get_related_notes.run = toolGetRelatedNotes;
+MCP_TOOL_MAP.get_note_graph.run = toolGetNoteGraph;
+MCP_TOOL_MAP.find_orphan_notes.run = toolFindOrphans;
+MCP_TOOL_MAP.find_broken_links.run = toolFindBrokenLinks;
+MCP_TOOL_MAP.get_knowledge_stats.run = toolGetKnowledgeStats;
+MCP_TOOL_MAP.find_duplicate_notes.run = toolFindDuplicateNotes;
