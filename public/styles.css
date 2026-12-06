@@ -22,7 +22,10 @@
   --fs: 1;
   /* 居中内容列：列表/设置等内容最大宽度；详情与编辑器阅读列宽度 */
   --content-max: 1120px;
-  --read-max: 780px;
+  /* 阅读列在宽屏下放宽到 850，右栏才有余量把长标题、长链值完整显示 */
+  --read-max: 850px;
+  /* 右侧信息栏宽度 */
+  --side-w: 300px;
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
 }
@@ -906,9 +909,9 @@ input, select, textarea { font-family: inherit; }
 .login-err { margin: 0; min-height: 16px; font-size: calc(11.5px * var(--fs)); color: var(--danger); }
 
 /* ------------------------------- 详情页 -------------------------------- */
-/* 左目录 212 + 正文 780 + 右信息栏 240 + 两侧 36 间隙 */
+/* 左目录 212 + 正文 850 + 右信息栏 300 + 两侧 40 间隙 */
 .detail {
-  max-width: calc(var(--read-max) + 212px + 240px + 72px);
+  max-width: calc(var(--read-max) + 212px + var(--side-w) + 80px);
   margin-inline: auto;
 }
 
@@ -949,11 +952,11 @@ input, select, textarea { font-family: inherit; }
 
 /* 正文三列：章节目录 | 正文 | 右侧信息栏。
    目录列用 auto + 固定 212 宽，没有目录时列宽自动收成 0，正文不会被留空一格；
-   正文列上限 780，空间不够先压正文列，右侧信息栏宽度保持不变。 */
+   正文列上限 850，空间不够先压正文列，右侧信息栏宽度保持不变。 */
 .read-body {
   display: grid;
-  grid-template-columns: auto minmax(0, var(--read-max)) 240px;
-  gap: 36px;
+  grid-template-columns: auto minmax(0, var(--read-max)) var(--side-w);
+  gap: 40px;
   align-items: start;
 }
 .read-main { min-width: 0; }
@@ -1053,7 +1056,7 @@ input, select, textarea { font-family: inherit; }
   max-height: calc(100vh - 120px);
   overflow-x: hidden;
   overflow-y: auto;
-  padding-left: 20px;
+  padding-left: 24px;
   border-left: 1px solid var(--line);
   scrollbar-width: thin;
 }
@@ -1216,26 +1219,36 @@ input, select, textarea { font-family: inherit; }
   display: inline-flex;
   align-items: center;
   gap: 3px;
+  /* 不再强制单行：栏宽再窄也让它换行，不会被截掉半个字 */
+  flex-wrap: wrap;
+  justify-content: flex-end;
   color: var(--link);
   text-decoration: none;
-  white-space: nowrap;
   transition: color 0.14s;
 }
 .side-link:hover { color: var(--link-hover); text-decoration: underline; text-underline-offset: 2px; }
 .side-link .ext-ico { width: 11px; height: 11px; flex: 0 0 11px; opacity: 0.6; }
 
 /* 关联笔记（原来是正文底部的整宽区块，挪进窄栏后改成单列卡片） */
+/* 关联笔记现在是这一栏的最后一块，分隔线从下面挪到上面 */
 .read-side .note-links {
-  margin: 0 0 12px;
-  padding: 0 0 14px;
-  border-top: 0;
-  border-bottom: 1px solid var(--line);
+  margin: 14px 0 0;
+  padding: 14px 0 0;
+  border-top: 1px solid var(--line);
 }
 .read-side .link-cards { grid-template-columns: 1fr; gap: 6px; }
 .read-side .link-group { margin-bottom: 10px; }
 .read-side .link-group:last-child { margin-bottom: 0; }
-.read-side .link-card { padding: 8px 10px 9px; }
-.read-side .link-card-ex { -webkit-line-clamp: 1; }
+.read-side .link-card { padding: 9px 11px 10px; }
+/* 卡片标题允许两行，长标题（"xxx —— 用 ncnn 把…"）不会被省略号切掉 */
+.read-side .link-card-title {
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  white-space: normal;
+  overflow: hidden;
+}
+.read-side .link-card-ex { -webkit-line-clamp: 2; }
 
 /* Markdown 正文 */
 .md { font-size: calc(13px * var(--fs)); line-height: 1.9; color: #2b303a; }
@@ -2036,15 +2049,16 @@ body.modal-open .content { overflow: hidden; }
 .toast.err { background: var(--danger); }
 
 /* -------------------------------- 响应式 ------------------------------- */
-/* 宽度不够时先收起章节目录：正文 + 右侧信息栏并排 */
-@media (max-width: 1320px) {
-  .detail { max-width: calc(var(--read-max) + 240px + 36px); }
-  .read-body { grid-template-columns: minmax(0, var(--read-max)) 240px; }
+/* 宽度不够时先收起章节目录：正文 + 右侧信息栏并排。
+   1560 这个点是按「三列最少要 212+640+300+80」倒推的，再窄正文就压得没法读了。 */
+@media (max-width: 1560px) {
+  .detail { max-width: calc(var(--read-max) + var(--side-w) + 40px); }
+  .read-body { grid-template-columns: minmax(0, var(--read-max)) var(--side-w); }
   .toc { display: none; }
 }
 
 /* 再窄就把信息栏挪到正文下面，变量归 0 后自动贴左 */
-@media (max-width: 1180px) {
+@media (max-width: 1200px) {
   .detail { max-width: var(--read-max); }
   .read-body { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .read-side {
@@ -2055,7 +2069,7 @@ body.modal-open .content { overflow: hidden; }
     margin-top: 28px;
     border-left: 0;
   }
-  .read-side .note-links { margin-bottom: 14px; }
+  .read-side .note-links { margin-top: 16px; }
   /* 信息栏落到正文下面后宽度变大，关联卡片恢复多列，别拉成一条超宽的行 */
   .read-side .link-cards { grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); }
 }
@@ -2105,3 +2119,171 @@ body.modal-open .content { overflow: hidden; }
   .detail-ico svg { width: 24px; height: 24px; }
   #noteContent, .preview { min-height: 360px; }
 }
+
+/* ============================ 2.0 · 搜索 ============================ */
+.search-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 2px 12px;
+  flex-wrap: wrap;
+}
+.st-left { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.st-label { font-size: calc(11px * var(--fs)); color: var(--muted-2); margin-right: 2px; }
+.st-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: calc(11.5px * var(--fs));
+  cursor: pointer;
+  transition: 0.12s;
+}
+.st-chip:hover { border-color: var(--muted-2); }
+.st-chip.is-on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.st-right { display: flex; align-items: center; gap: 10px; }
+.st-backend {
+  font-size: calc(10.5px * var(--fs));
+  color: var(--muted-2);
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  padding: 1px 7px;
+}
+.st-clear {
+  border: 0;
+  background: none;
+  padding: 0;
+  font-size: calc(11.5px * var(--fs));
+  color: var(--muted);
+  cursor: pointer;
+}
+.st-clear:hover { color: var(--ink-2); text-decoration: underline; text-underline-offset: 2px; }
+
+/* 命中词高亮 */
+mark {
+  background: #ffe9a8;
+  color: inherit;
+  padding: 0 1px;
+  border-radius: 2px;
+}
+
+/* 「加载更多」占满一行 */
+.more-row { grid-column: 1 / -1; display: flex; justify-content: center; padding: 12px 0 2px; }
+.more-row .btn-ghost { height: 32px; padding: 0 18px; font-size: calc(12px * var(--fs)); }
+
+/* 正文骨架屏（打开详情时先占位，正文按需拉取） */
+.article-skeleton { display: flex; flex-direction: column; gap: 12px; padding-top: 18px; }
+.article-skeleton span {
+  height: 13px;
+  border-radius: 6px;
+  background: linear-gradient(90deg, #f5f6f8, #eceef2, #f5f6f8);
+  background-size: 200% 100%;
+  animation: sk 1.3s linear infinite;
+}
+.article-skeleton span:nth-child(2) { width: 92%; }
+.article-skeleton span:nth-child(3) { width: 84%; }
+.article-skeleton span:nth-child(4) { width: 58%; }
+@keyframes sk { from { background-position: 200% 0; } to { background-position: -200% 0; } }
+
+/* ============================ 2.0 · 关联 ============================ */
+.link-add-btn {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  display: grid;
+  place-items: center;
+  border: 1px dashed var(--line-2);
+  border-radius: 7px;
+  background: none;
+  color: var(--muted);
+  font-size: calc(13px * var(--fs));
+  line-height: 1;
+  cursor: pointer;
+  transition: 0.12s;
+}
+.link-add-btn:hover { border-color: var(--muted-2); color: var(--ink-2); }
+.link-rel {
+  font-style: normal;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--soft);
+  color: var(--muted);
+  font-size: calc(9.5px * var(--fs));
+}
+.link-loading,
+.link-empty { padding: 4px 0; font-size: calc(11px * var(--fs)); color: var(--muted-2); }
+
+/* 关联类型选择 */
+.rel-picker { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 10px 0 12px; }
+.rel-label { font-size: calc(11px * var(--fs)); color: var(--muted-2); margin-right: 2px; }
+.rel-chip {
+  height: 26px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 13px;
+  background: var(--surface);
+  color: var(--ink-2);
+  font-size: calc(11.5px * var(--fs));
+  cursor: pointer;
+  transition: 0.12s;
+}
+.rel-chip:hover { border-color: var(--muted-2); }
+.rel-chip.is-on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.link-pick-item[disabled] { opacity: 0.45; cursor: default; }
+.link-pick-row { display: contents; }
+
+/* ============================ 2.0 · 知识图谱 ============================ */
+.modal-card.wide { width: min(1000px, 96vw); }
+.graph-wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 232px;
+  gap: 14px;
+  padding: 14px 20px 4px;
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.graph-wrap svg {
+  width: 100%;
+  height: auto;
+  background: var(--soft-2);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.graph-side {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+}
+.gs-title { font-size: calc(13px * var(--fs)); font-weight: 600; color: var(--ink); line-height: 1.45; }
+.gs-meta { font-size: calc(11px * var(--fs)); color: var(--muted-2); }
+.gs-links { display: flex; flex-direction: column; gap: 5px; overflow-y: auto; }
+.gs-link {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  font-size: calc(11.5px * var(--fs));
+  color: var(--ink-2);
+}
+.gs-link em { margin-left: auto; font-style: normal; font-size: calc(10px * var(--fs)); color: var(--muted-2); }
+.gs-empty { font-size: calc(11px * var(--fs)); color: var(--muted-2); }
+.gs-actions { margin-top: auto; display: flex; gap: 6px; padding-top: 10px; }
+
+.gnode { cursor: pointer; }
+.gnode circle { fill: var(--surface); stroke: var(--line-2); stroke-width: 1.4; transition: 0.12s; }
+.gnode text { font-size: 11px; fill: var(--ink-2); }
+.gnode.is-root circle { fill: var(--ink); stroke: var(--ink); }
+.gnode.is-root text { fill: var(--ink); font-weight: 600; }
+.gnode-ring { fill: none; stroke: var(--ink); stroke-opacity: 0.16; stroke-width: 1; }
+.gnode.is-sel circle { stroke: var(--link); stroke-width: 2.4; }
+.gnode:hover circle { stroke: var(--muted-2); }
+.glegend text { font-size: 10.5px; fill: var(--muted-2); }
+.graph-loading { font-size: 12px; fill: var(--muted-2); }

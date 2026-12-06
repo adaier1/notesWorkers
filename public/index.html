@@ -102,6 +102,8 @@
           </div>
         </div>
 
+        <div class="search-tools" id="searchTools" hidden></div>
+
         <section class="grid" id="grid"></section>
         </div>
 
@@ -259,6 +261,64 @@
   </div>
 
   <div class="toast" id="toast" hidden></div>
+
+  <!-- 手动关联笔记 -->
+  <div class="modal" id="linkModal" hidden>
+    <div class="modal-mask" data-link-close></div>
+    <div class="modal-card sm" role="dialog" aria-modal="true" aria-labelledby="linkModalTitle" tabindex="-1">
+      <div class="modal-head">
+        <div class="modal-titles">
+          <h2 id="linkModalTitle">关联笔记</h2>
+          <p>选一篇笔记建立关联；按笔记 ID 保存，改标题不会丢。</p>
+        </div>
+        <button class="modal-x" data-link-close title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body">
+        <div class="rel-picker" id="relPicker"></div>
+        <div class="link-picker">
+          <input id="linkPickSearch" type="text" placeholder="搜索笔记标题或摘要…" autocomplete="off" />
+          <div class="link-pick-list" id="linkPickList2"></div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="modal-hint">也可以直接在正文里写 [[笔记标题]]</span>
+        <button class="btn-ghost" data-link-close>关闭</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 知识图谱 -->
+  <div class="modal" id="graphModal" hidden>
+    <div class="modal-mask" data-graph-close></div>
+    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="graphTitle" tabindex="-1">
+      <div class="modal-head">
+        <div class="modal-titles">
+          <h2 id="graphTitle">知识图谱</h2>
+          <p>以当前笔记为中心；点节点打开笔记，点「＋」展开它的下一层。</p>
+        </div>
+        <button class="modal-x" data-graph-close title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="graph-wrap">
+        <svg id="graphSvg" viewBox="0 0 760 470" role="img" aria-label="笔记关联图"></svg>
+        <div class="graph-side" id="graphSide"></div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="modal-hint" id="graphHint"></span>
+        <div class="app-modal-btns">
+          <button class="btn-ghost" id="graphCenter">回到中心</button>
+          <button class="btn-dark" data-graph-close>完成</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <script src="/app.js"></script>
 </body>

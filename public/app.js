@@ -82,9 +82,25 @@ const state = {
   editNav: false,
   route: 'list',   // list | detail | edit
   currentId: null,
+  note: null,      // 详情页用：按需拉回来的完整笔记（含正文与关联）
   draft: null,
   tab: 'write',    // write | preview
   user: 'admin',
+  /* 服务端搜索结果（只有有关键词 / 筛选时才用，不再全量在前端过滤正文） */
+  search: {
+    results: [],
+    total: 0,
+    cursor: null,
+    hasMore: false,
+    loading: false,
+    error: '',
+    backend: '',
+    terms: [],
+    seq: 0,
+    filterKind: '',
+    filterLinks: false,
+    active: false,
+  },
 };
 
 /* -------------------------------- 字号控件 -------------------------------- */
@@ -172,13 +188,18 @@ let lastLoadAt = 0;
 let keepScrollOnRender = false;
 
 async function loadData({ silent = false } = {}) {
-  const data = await api('/bootstrap');
+  // lean=1：不拉正文，只拉卡片需要的字段；正文在打开详情时按需取
+  const data = await api('/bootstrap?lean=1');
   state.groups = data.groups || [];
   state.categories = data.categories || [];
   state.tags = data.tags || [];
   state.notes = (data.notes || []).map((n) => ({ ...n, tags: n.tags || [] }));
   invalidateLinkIndex();
   lastLoadAt = Date.now();
+  if (state.note && state.currentId) {
+    const fresh = state.notes.find((n) => n.id === state.currentId);
+    if (fresh) state.note = { ...state.note, ...fresh };
+  }
   if (!silent) {
     renderAll();
     return;
@@ -550,12 +571,7 @@ function visibleNotes() {
   if (nav.type === 'uncat') list = list.filter((n) => !catIdsOf(n).length);
   if (nav.type === 'tag') list = list.filter((n) => (n.tags || []).includes(nav.id));
 
-  const q = state.q.trim().toLowerCase();
-  if (q) {
-    list = list.filter((n) =>
-      `${n.title}\n${n.content}\n${tagNames(n)}`.toLowerCase().includes(q),
-    );
-  }
+  /* 关键词不再在前端过滤：列表里已经没有正文了，统一交给 /api/search */
 
   /* 时间排序：解析成时间戳再比，避免格式差异导致顺序错乱；
      同一秒的再按 id 兜底，保证每次渲染顺序稳定 */
@@ -572,20 +588,19 @@ function visibleNotes() {
 }
 
 function renderGrid() {
+  if (isSearchActive()) {
+    renderSearchResults();
+    return;
+  }
+  $('#searchTools').hidden = true;
   const list = visibleNotes();
   const grid = $('#grid');
   grid.className = `grid view-${state.view}`;
   $('#resultCount').textContent = `${list.length} 个笔记`;
 
   if (!list.length) {
-    const msg = state.q
-      ? `没有匹配「${esc(state.q)}」的笔记`
-      : state.notes.length === 0
-        ? '笔记库还是空的'
-        : '这个视图下还没有笔记';
-    const tip = state.q
-      ? '换个关键词，或清空搜索框。'
-      : '点右上角「新建笔记」，写下第一条。';
+    const msg = state.notes.length === 0 ? '笔记库还是空的' : '这个视图下还没有笔记';
+    const tip = '点右上角「新建笔记」，写下第一条。';
     grid.innerHTML = `<div class="empty">
       <strong>${msg}</strong>
       <span>${tip}</span>
@@ -594,6 +609,193 @@ function renderGrid() {
   }
 
   grid.innerHTML = list.map(noteCard).join('');
+}
+
+/* ------------------------------- 服务端搜索 ------------------------------ */
+
+function isSearchActive() {
+  const s = state.search;
+  return !!(state.q.trim() || s.filterKind || s.filterLinks);
+}
+
+/* 关键词高亮：先把文本转义，再包 <mark> */
+function hl(text, terms) {
+  const safe = esc(String(text == null ? '' : text));
+  const list = (terms || [])
+    .map((t) => String(t || '').trim())
+    .filter(Boolean)
+    .sort((a, b) => b.length - a.length)
+    .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+  if (!list.length) return safe;
+  try {
+    return safe.replace(new RegExp(`(${list.join('|')})`, 'gi'), '<mark>$1</mark>');
+  } catch {
+    return safe;
+  }
+}
+
+let searchTimer2 = null;
+function scheduleSearch(delay = 240) {
+  clearTimeout(searchTimer2);
+  searchTimer2 = setTimeout(() => runSearch({ reset: true }), delay);
+}
+
+async function runSearch({ reset = true, append = false } = {}) {
+  const s = state.search;
+  if (!isSearchActive()) {
+    s.active = false;
+    s.results = [];
+    s.total = 0;
+    s.cursor = null;
+    s.hasMore = false;
+    s.terms = [];
+    renderGrid();
+    return;
+  }
+
+  const seq = ++s.seq;
+  s.loading = true;
+  s.error = '';
+  if (reset) {
+    s.results = [];
+    s.cursor = null;
+    s.total = 0;
+  }
+  renderSearchResults();
+
+  const params = new URLSearchParams();
+  const q = state.q.trim();
+  if (q) params.set('q', q);
+  if (state.nav.type === 'cat') params.set('category', state.nav.id);
+  if (state.nav.type === 'tag') params.set('tag', state.nav.id);
+  if (s.filterKind) params.set('type', s.filterKind);
+  if (s.filterLinks) params.set('has_links', '1');
+  if (append && s.cursor) params.set('cursor', s.cursor);
+  params.set('limit', '20');
+  params.set('sort', state.sort === 'updated' ? 'updated' : 'relevance');
+
+  try {
+    const data = await api('/search?' + params.toString());
+    if (seq !== s.seq) return; // 又输入了新词，旧响应丢掉
+    s.results = append ? [...s.results, ...data.results] : data.results;
+    s.total = data.total == null ? s.results.length : data.total;
+    s.cursor = data.nextCursor || null;
+    s.hasMore = !!data.hasMore;
+    s.backend = data.backend || '';
+    s.terms = data.terms || [];
+    s.active = true;
+  } catch (e) {
+    if (seq !== s.seq) return;
+    if (e.message !== 'unauthorized') {
+      s.error = e.message;
+      toast(e.message, true);
+    }
+  } finally {
+    if (seq === s.seq) {
+      s.loading = false;
+      renderSearchResults();
+    }
+  }
+}
+
+const SEARCH_KINDS = [
+  ['doc', '文档'],
+  ['code', '代码'],
+  ['idea', '灵感'],
+  ['todo', '待办'],
+  ['clip', '摘录'],
+];
+
+function renderSearchTools() {
+  const box = $('#searchTools');
+  const s = state.search;
+  if (!box) return;
+  if (!isSearchActive()) {
+    box.hidden = true;
+    box.innerHTML = '';
+    return;
+  }
+  box.hidden = false;
+  box.innerHTML = `
+    <div class="st-left">
+      <span class="st-label">筛选</span>
+      ${SEARCH_KINDS.map(
+        ([k, label]) =>
+          `<button class="st-chip ${s.filterKind === k ? 'is-on' : ''}" data-fkind="${k}">${label}</button>`,
+      ).join('')}
+      <button class="st-chip ${s.filterLinks ? 'is-on' : ''}" data-flinks="1" title="只显示有关联的笔记">仅有关联</button>
+    </div>
+    <div class="st-right">
+      ${s.backend ? `<span class="st-backend" title="搜索后端">${s.backend === 'fts5' ? 'FTS5' : s.backend === 'like' ? 'LIKE 兜底' : ''}</span>` : ''}
+      <button class="st-clear" data-scancel="1">清空条件</button>
+    </div>`;
+}
+
+function searchCard(r) {
+  const cats = r.categories || [];
+  const tags = r.tags || [];
+  const words = r.word_count || 0;
+  const mins = Math.max(1, Math.round(words / 320));
+  return `<article class="note-card search-card" data-note="${r.id}">
+    <div class="card-top">
+      <div class="card-ico" style="--hue:262">${ICONS.file}</div>
+      <div class="card-heading">
+        <h3 title="${esc(r.title)}">${hl(r.title || '无标题笔记', r.matched)}</h3>
+        <div class="card-chips">
+          ${cats.slice(0, 2).map((c) => `<span class="chip-static">${esc(c.name)}</span>`).join('') || '<span class="chip-static">未分类</span>'}
+          <span class="chip-static kind-${r.kind}">${KIND_LABEL[r.kind] || '文档'}</span>
+          ${r.status === 'archived' ? '<span class="chip-static">已归档</span>' : ''}
+          ${r.pinned ? '<span class="chip-static pinned">置顶</span>' : ''}
+        </div>
+      </div>
+    </div>
+    <p class="card-desc">${hl(r.snippet || r.excerpt || '（空白笔记）', r.matched)}</p>
+    <div class="card-tags">
+      ${tags.map((t) => `<span class="tag-pill" style="--hue:${t.hue}">#${esc(t.name)}</span>`).join('')}
+    </div>
+    <div class="card-foot">
+      <div class="stats">
+        <div><b>${fmtNum(words)}</b><span>字数</span></div>
+        <div><b>${mins}</b><span>分钟</span></div>
+        <div><b title="${esc(dateFull(r.updated_at))}">${timeShort(r.updated_at)}</b><span>更新</span></div>
+      </div>
+    </div>
+  </article>`;
+}
+
+function renderSearchResults() {
+  renderSearchTools();
+  const s = state.search;
+  const grid = $('#grid');
+  grid.className = `grid view-${state.view}`;
+
+  if (s.loading && !s.results.length) {
+    $('#resultCount').textContent = '搜索中…';
+    grid.innerHTML = `<div class="empty"><strong>正在搜索…</strong><span>关键词：${esc(state.q || '—')}</span></div>`;
+    return;
+  }
+
+  $('#resultCount').textContent = `${s.total} 个结果`;
+
+  if (s.error) {
+    grid.innerHTML = `<div class="empty"><strong>搜索出错了</strong><span>${esc(s.error)}</span></div>`;
+    return;
+  }
+  if (!s.results.length) {
+    grid.innerHTML = `<div class="empty">
+      <strong>没有匹配「${esc(state.q || '当前筛选')}」的笔记</strong>
+      <span>换个关键词，或点「清空条件」。</span>
+    </div>`;
+    return;
+  }
+
+  grid.innerHTML =
+    s.results.map(searchCard).join('') +
+    (s.hasMore
+      ? `<div class="more-row"><button class="btn-ghost" data-more="1" ${s.loading ? 'disabled' : ''}>${
+          s.loading ? '加载中…' : '加载更多'
+        }</button></div>`
+      : '');
 }
 
 function catChips(n) {
@@ -713,7 +915,7 @@ function renderDetailView() {
     el.innerHTML = editorHTML(state.draft || emptyDraft());
     afterEditorRender();
   } else {
-    const note = noteById(state.currentId);
+    const note = currentNote();
     if (!note) {
       goList();
       return;
@@ -1003,6 +1205,7 @@ function readHTML(n) {
       <button class="back-btn" data-act="back" title="返回列表">${ICON_BACK}</button>
       <div class="detail-top-actions">
         ${chips}
+        <button class="btn-ghost" data-act="graph">知识图谱</button>
         <button class="btn-ghost" data-act="edit">编辑</button>
       </div>
     </div>
@@ -1018,11 +1221,14 @@ function readHTML(n) {
           </div>
         </div>
 
-        <article class="md" id="noteArticle">${md(n.content)}</article>
+        <article class="md" id="noteArticle">${
+          n.content == null
+            ? '<div class="article-skeleton"><span></span><span></span><span></span><span></span></div>'
+            : md(n.content)
+        }</article>
       </div>
 
       <aside class="read-side" id="readSide">
-        ${noteLinksHTML(n)}
         ${sideSecHTML('tag', '标签', n)}
         ${sideSecHTML('cat', '分类', n)}
         <div class="side-block">
@@ -1032,6 +1238,7 @@ function readHTML(n) {
           ${sideRow('阅读', `${mins} 分钟`)}
           ${sideRow('更新', dateShort(n.updated_at), dateFull(n.updated_at))}
         </div>
+        ${noteLinksHTML(n)}
       </aside>
     </div>
   </div>`;
@@ -1369,8 +1576,29 @@ function openNote(id) {
   state.route = 'detail';
   state.currentId = id;
   state.draft = null;
+  state.note = null;
   sidePick = null;
   renderRoute();
+  // 正文与关联按需拉取（列表里只有摘要）
+  loadNote(id);
+}
+
+async function loadNote(id) {
+  try {
+    const { note } = await api(`/notes/${encodeURIComponent(id)}`);
+    if (state.currentId !== id || state.route !== 'detail') return;
+    state.note = note;
+    renderRoute();
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+/* 详情页当前要渲染的数据：优先用刚拉回来的完整笔记 */
+function currentNote() {
+  if (state.note && state.note.id === state.currentId) return state.note;
+  const lean = noteById(state.currentId);
+  return lean ? { ...lean, content: null, links: null } : null;
 }
 
 function newNote() {
@@ -1382,9 +1610,17 @@ function newNote() {
   setTimeout(() => $('#noteTitle')?.focus(), 60);
 }
 
-function startEdit() {
-  const n = noteById(state.currentId);
-  if (!n) return;
+async function startEdit() {
+  let n = state.note && state.note.id === state.currentId && state.note.content != null ? state.note : null;
+  if (!n) {
+    try {
+      const res = await api(`/notes/${encodeURIComponent(state.currentId)}`);
+      n = res.note;
+    } catch (e) {
+      if (e.message !== 'unauthorized') toast(e.message, true);
+      return;
+    }
+  }
   state.draft = { ...n, tags: [...(n.tags || [])], category_ids: [...catIdsOf(n)] };
   state.route = 'edit';
   state.tab = 'write';
@@ -1398,7 +1634,9 @@ function cancelEdit() {
     state.currentId = state.draft.id;
     state.route = 'detail';
     state.draft = null;
+    state.note = null;
     renderRoute();
+    loadNote(state.currentId);
   } else {
     goList();
   }
@@ -1435,7 +1673,9 @@ async function saveNote() {
     state.draft = null;
     state.currentId = note.id;
     state.route = 'detail';
-    await loadData();
+    state.note = note;                 // 保存接口返回的就是完整笔记
+    await loadData({ silent: true });
+    loadNote(note.id);                 // 再拉一次带 links 的版本
     toast('已保存');
   } catch (e) {
     if (e.message !== 'unauthorized') toast(e.message, true);
@@ -1461,6 +1701,7 @@ async function deleteNote() {
     await api(`/notes/${id}`, { method: 'DELETE' });
     state.draft = null;
     state.currentId = null;
+    state.note = null;
     state.route = 'list';
     await loadData();
     toast('已删除');
@@ -1573,39 +1814,9 @@ function getLinkIndex() {
     if (!byTitle.has(key)) byTitle.set(key, n); // 同名时取最新的那条（notes 已按更新时间倒序）
   });
 
-  const out = new Map();
-  const back = new Map();
-  const missing = new Map();
-
-  state.notes.forEach((n) => {
-    const refs = linkRefs(n.content);
-    if (!refs.length) return;
-    const selfKey = normTitle(n.title);
-    const seen = new Set();
-    const targets = [];
-    const lost = [];
-
-    refs.forEach((r) => {
-      const key = normTitle(unescHtml(r.title));
-      if (!key || key === selfKey) return; // 指向自己不算关联
-      const target = byTitle.get(key);
-      if (!target) {
-        if (!lost.includes(r.title)) lost.push(r.title);
-        return;
-      }
-      if (seen.has(target.id)) return;
-      seen.add(target.id);
-      targets.push({ id: target.id, label: r.label || target.title });
-      const list = back.get(target.id) || [];
-      if (!list.includes(n.id)) list.push(n.id);
-      back.set(target.id, list);
-    });
-
-    if (targets.length) out.set(n.id, targets);
-    if (lost.length) missing.set(n.id, lost);
-  });
-
-  linkIndex = { byTitle, out, back, missing };
+  /* 2.0：列表里已经没有正文，「谁引用了谁」由服务端 note_links 算。
+     这里只保留标题索引，供正文里的 [[标题]] 找到对应笔记（跳转用）。 */
+  linkIndex = { byTitle, out: new Map(), back: new Map(), missing: new Map() };
   return linkIndex;
 }
 
@@ -1619,48 +1830,86 @@ function resolveNoteByTitle(title) {
   return getLinkIndex().byTitle.get(key) || null;
 }
 
-/* 一篇笔记的关联：out 本文提到、back 谁提到本文、missing 写了但找不到的标题 */
+/* 一篇笔记的关联：优先用服务端按 ID 算好的 links（正文解析 + 手动关联 + 失效引用） */
 function noteLinks(id) {
+  const links = (state.note && state.note.id === id && state.note.links) || null;
+  if (links) return links;
+  // 还没拉到（或旧接口）：退回只显示「正文里提到的」的轻量结果
   const idx = getLinkIndex();
-  const pick = (ids) => (ids || []).map((nid) => noteById(nid)).filter(Boolean);
   return {
-    out: (idx.out.get(id) || []).map((r) => ({ label: r.label, note: noteById(r.id) })).filter((r) => r.note),
-    back: pick(idx.back.get(id)),
-    missing: idx.missing.get(id) || [],
+    out: (idx.out.get(id) || []).map((r) => ({
+      note: noteById(r.id),
+      relation: 'references',
+      relation_label: '引用',
+      origin: 'wikilink',
+      direction: 'out',
+      label: r.label,
+    })).filter((r) => r.note),
+    back: (idx.back.get(id) || []).map((nid) => ({
+      note: noteById(nid),
+      relation: 'references',
+      relation_label: '引用',
+      reverse_label: '被引用',
+      origin: 'wikilink',
+      direction: 'in',
+    })).filter((r) => r.note),
+    broken: (idx.missing.get(id) || []).map((t) => ({ raw_title: t })),
+    counts: null,
   };
 }
 
 const ICON_LINK = `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M9.5 14.5 14.5 9.5"/><path d="M11 7.5 12.8 5.7a3.8 3.8 0 0 1 5.4 5.4L16.4 13"/><path d="M13 16.5 11.2 18.3a3.8 3.8 0 0 1-5.4-5.4L7.6 11"/></svg>`;
 
-function noteLinksHTML(n) {
-  const { out, back, missing } = noteLinks(n.id);
-  if (!out.length && !back.length && !missing.length) return '';
-
-  const card = (note) => `<a class="link-card" href="#note-${note.id}" data-note="${note.id}" title="打开《${esc(
+function linkCardHTML(item, tagLabel) {
+  const note = item.note || {};
+  const cats = (note.category_names || []).join('、') || '未分类';
+  const rel = tagLabel || item.relation_label || '';
+  return `<a class="link-card" href="#note-${note.id}" data-note="${note.id}" title="打开《${esc(
     note.title || '无标题笔记',
   )}》">
       <span class="link-card-title">${esc(note.title || '无标题笔记')}</span>
-      <span class="link-card-meta">${esc(catLabelOf(note))} · ${esc(dateShort(note.updated_at))}</span>
+      <span class="link-card-meta">${rel ? `<em class="link-rel">${esc(rel)}</em> · ` : ''}${esc(cats)} · ${esc(
+        dateShort(note.updated_at),
+      )}</span>
       ${note.excerpt ? `<span class="link-card-ex">${esc(note.excerpt)}</span>` : ''}
     </a>`;
+}
 
-  const group = (title, cards) =>
-    cards.length
+function noteLinksHTML(n) {
+  if (!n.links && n.content == null) return '';
+  const links = noteLinks(n.id);
+  const out = links.out || [];
+  const back = links.back || [];
+  const broken = links.broken || [];
+  const loading = !n.links && n.content != null;
+
+  const group = (title, items, labelOf) =>
+    items.length
       ? `<div class="link-group">
-          <div class="link-group-title">${title}<em>${cards.length}</em></div>
-          <div class="link-cards">${cards.join('')}</div>
+          <div class="link-group-title">${title}<em>${items.length}</em></div>
+          <div class="link-cards">${items.map((it) => linkCardHTML(it, labelOf ? labelOf(it) : '')).join('')}</div>
         </div>`
       : '';
 
-  const missingLine = missing.length
-    ? `<div class="link-missing">未找到：${missing.map((t) => `「${esc(unescHtml(t))}」`).join('、')}</div>`
+  const brokenLine = broken.length
+    ? `<div class="link-missing">未找到：${broken
+        .map((b) => `「${esc(String(b.raw_title || '').replace(/^id:/, 'id '))}」`)
+        .join('、')}</div>`
     : '';
 
   return `<section class="note-links" id="noteLinks">
-      <div class="note-links-head">${ICON_LINK}<span>关联笔记</span></div>
-      ${group('本文提到', out.map((r) => card(r.note)))}
-      ${group('被这些笔记提到', back.map(card))}
-      ${missingLine}
+      <div class="note-links-head">
+        ${ICON_LINK}<span>关联笔记</span>
+        <button class="link-add-btn" data-act="pick-link" title="手动关联另一篇笔记">＋</button>
+      </div>
+      ${
+        loading
+          ? '<div class="link-loading">正在读取关联…</div>'
+          : group('本文关联', out) + group('被这些笔记关联', back, (it) => it.reverse_label) + brokenLine ||
+            (!out.length && !back.length && !broken.length
+              ? '<div class="link-empty">还没有关联笔记，点右上角「＋」或在正文里写 [[标题]]</div>'
+              : '')
+      }
     </section>`;
 }
 
@@ -2259,6 +2508,8 @@ function bindEvents() {
     state.draft = null;
     renderNav();
     renderRoute();
+    // 正在搜索时，切换分类/标签也要重新查一次（服务端筛选）
+    if (isSearchActive()) runSearch({ reset: true });
   });
 
   // 编辑导航弹框
@@ -2377,7 +2628,8 @@ function bindEvents() {
     if (!b) return;
     state.sort = b.dataset.sort;
     renderSorts();
-    renderGrid();
+    if (isSearchActive()) runSearch({ reset: true });
+    else renderGrid();
   });
 
   // 视图
@@ -2392,10 +2644,39 @@ function bindEvents() {
 
   // 卡片点击 → 打开详情页
   $('#grid').addEventListener('click', (e) => {
+    if (e.target.closest('[data-more]')) {
+      runSearch({ reset: false, append: true });
+      return;
+    }
     const card = e.target.closest('[data-note]');
     if (!card) return;
     openNote(card.dataset.note);
   });
+
+  // 搜索结果里的筛选（类型 / 仅有关联 / 清空）
+  const tools = $('#searchTools');
+  if (tools) {
+    tools.addEventListener('click', (e) => {
+      const kind = e.target.closest('[data-fkind]');
+      if (kind) {
+        state.search.filterKind = state.search.filterKind === kind.dataset.fkind ? '' : kind.dataset.fkind;
+        runSearch({ reset: true });
+        return;
+      }
+      if (e.target.closest('[data-flinks]')) {
+        state.search.filterLinks = !state.search.filterLinks;
+        runSearch({ reset: true });
+        return;
+      }
+      if (e.target.closest('[data-scancel]')) {
+        state.q = '';
+        $('#search').value = '';
+        state.search.filterKind = '';
+        state.search.filterLinks = false;
+        runSearch({ reset: true });
+      }
+    });
+  }
 
   // 搜索
   let searchTimer = null;
@@ -2408,8 +2689,54 @@ function bindEvents() {
       renderRoute();
     }
     clearTimeout(searchTimer);
-    searchTimer = setTimeout(renderGrid, 120);
+    searchTimer = setTimeout(() => runSearch({ reset: true }), 260);
   });
+
+  // 手动关联弹窗
+  const linkModal = $('#linkModal');
+  if (linkModal) {
+    linkModal.addEventListener('click', (e) => {
+      if (e.target.closest('[data-link-close]')) {
+        closeLinkModal();
+        return;
+      }
+      const rel = e.target.closest('[data-rel]');
+      if (rel) {
+        linkRel = rel.dataset.rel;
+        renderLinkModal($('#linkPickSearch')?.value || '');
+        return;
+      }
+      const pick = e.target.closest('[data-pick-note2]');
+      if (pick) createLink(pick.dataset.pickNote2);
+    });
+    $('#linkPickSearch')?.addEventListener('input', (e) => renderLinkModal(e.target.value));
+  }
+
+  // 图谱弹窗
+  const graphModal = $('#graphModal');
+  if (graphModal) {
+    graphModal.addEventListener('click', (e) => {
+      if (e.target.closest('[data-graph-close]')) {
+        closeGraphModal();
+        return;
+      }
+      const node = e.target.closest('[data-gnode]');
+      if (node) {
+        graphState.selected = node.dataset.gnode;
+        drawGraph();
+        return;
+      }
+      const open = e.target.closest('[data-gopen]');
+      if (open) {
+        closeGraphModal();
+        openNote(open.dataset.gopen);
+        return;
+      }
+      const center = e.target.closest('[data-gcenter]');
+      if (center) loadGraph(center.dataset.gcenter);
+    });
+    $('#graphCenter')?.addEventListener('click', () => graphState.root && loadGraph(graphState.root));
+  }
 
   // 全页面字号：三角展开/收起 + 滑块
   const fsToggle = $('#fontCtlToggle');
@@ -2570,6 +2897,8 @@ function bindEvents() {
     else if (act === 'delete') deleteNote();
     else if (act === 'tab') switchTab(btn.dataset.tab);
     else if (act === 'linkref') openLinkPicker();
+    else if (act === 'graph') openGraphModal(state.currentId);
+    else if (act === 'pick-link') openLinkModal();
     else if (act === 'pin') {
       if (!state.draft) return;
       state.draft.pinned = state.draft.pinned ? 0 : 1;
@@ -2609,6 +2938,14 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
+      if (!$('#graphModal').hidden) {
+        closeGraphModal();
+        return;
+      }
+      if (!$('#linkModal').hidden) {
+        closeLinkModal();
+        return;
+      }
       if (sidePick) {
         closeSidePick();
         return;
@@ -2639,6 +2976,225 @@ function bindEvents() {
       $('#search').focus();
     }
   });
+}
+
+/* --------------------------- 手动关联 / 知识图谱 --------------------------- */
+const REL_PICK = [
+  ['related', '相关'],
+  ['references', '引用'],
+  ['parent', '上级主题'],
+  ['child', '子主题'],
+  ['derived_from', '来源于'],
+  ['supplements', '补充说明'],
+];
+
+let linkRel = 'related';
+
+function openLinkModal() {
+  const note = currentNote();
+  if (!note) return;
+  linkRel = 'related';
+  $('#linkModal').hidden = false;
+  document.body.classList.add('modal-open');
+  renderLinkModal('');
+  setTimeout(() => $('#linkPickSearch')?.focus(), 60);
+}
+
+function closeLinkModal() {
+  $('#linkModal').hidden = true;
+  document.body.classList.remove('modal-open');
+}
+
+function renderLinkModal(keyword) {
+  const note = currentNote();
+  if (!note) return;
+  const relBox = $('#relPicker');
+  relBox.innerHTML =
+    '<span class="rel-label">关联类型</span>' +
+    REL_PICK.map(([k, l]) => `<button type="button" class="rel-chip ${linkRel === k ? 'is-on' : ''}" data-rel="${k}">${l}</button>`).join('');
+
+  const list = $('#linkPickList2');
+  const kw = String(keyword || '').trim().toLowerCase();
+  const others = state.notes
+    .filter((n) => n.id !== note.id)
+    .filter((n) => !kw || `${n.title} ${n.excerpt || ''}`.toLowerCase().includes(kw))
+    .slice(0, 40);
+
+  const existing = new Set(((note.links && note.links.out) || []).map((l) => l.note_id));
+  list.innerHTML = others.length
+    ? others
+        .map(
+          (n) => `<div class="link-pick-row">
+            <button type="button" class="link-pick-item" data-pick-note2="${n.id}" ${existing.has(n.id) ? 'disabled' : ''}>
+              <span class="link-pick-title">${esc(n.title || '无标题笔记')}</span>
+              <span class="link-pick-sub">${esc(catLabelOf(n))} · ${esc(dateShort(n.updated_at))}${
+                existing.has(n.id) ? ' · 已关联' : ''
+              }</span>
+            </button>
+          </div>`,
+        )
+        .join('')
+    : '<div class="link-pick-empty">没有匹配的笔记</div>';
+}
+
+async function createLink(targetId) {
+  const note = currentNote();
+  if (!note || !targetId) return;
+  try {
+    await api('/links', {
+      method: 'POST',
+      body: { source: note.id, target: targetId, relation: linkRel },
+    });
+    toast('已建立关联');
+    await loadNote(note.id);
+    renderLinkModal($('#linkPickSearch')?.value || '');
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+/* 图谱：局部、逐层展开，节点上限由服务端控制 */
+const graphState = { root: null, data: null, selected: null };
+
+async function openGraphModal(id) {
+  if (!id) return;
+  graphState.root = id;
+  graphState.selected = null;
+  $('#graphModal').hidden = false;
+  document.body.classList.add('modal-open');
+  await loadGraph(id);
+}
+
+function closeGraphModal() {
+  $('#graphModal').hidden = true;
+  document.body.classList.remove('modal-open');
+  graphState.data = null;
+}
+
+async function loadGraph(id, depth = 1) {
+  const svg = $('#graphSvg');
+  svg.innerHTML = '<text x="380" y="235" text-anchor="middle" class="graph-loading">正在生成图谱…</text>';
+  try {
+    const data = await api(`/graph?id=${encodeURIComponent(id)}&depth=${depth}&limit=48`);
+    graphState.data = data;
+    graphState.selected = data.root;
+    drawGraph();
+  } catch (e) {
+    svg.innerHTML = `<text x="380" y="235" text-anchor="middle" class="graph-loading">${esc(e.message || '加载失败')}</text>`;
+  }
+}
+
+const REL_STROKE = {
+  references: '#b9c0cc',
+  related: '#2563eb',
+  parent: '#8b7cd6',
+  child: '#8b7cd6',
+  derived_from: '#3f9b7a',
+  supplements: '#c08a3e',
+};
+
+function drawGraph() {
+  const data = graphState.data;
+  if (!data) return;
+  const svg = $('#graphSvg');
+  const W = 760;
+  const H = 470;
+  const cx = W / 2;
+  const cy = H / 2;
+  const root = data.nodes.find((n) => n.id === data.root) || data.nodes[0];
+  const others = data.nodes.filter((n) => n.id !== root.id);
+
+  // 一圈放 10 个，多的放第二圈
+  const ring1 = others.filter((n) => n.depth === 1);
+  const ring2 = others.filter((n) => n.depth > 1);
+  const R1 = Math.min(190, 90 + ring1.length * 9);
+  const R2 = R1 + 62;
+  const pos = new Map();
+  pos.set(root.id, { x: cx, y: cy, r: 26 });
+  const place = (list, R) => {
+    list.forEach((n, i) => {
+      const a = (Math.PI * 2 * i) / Math.max(list.length, 1) - Math.PI / 2;
+      pos.set(n.id, { x: cx + Math.cos(a) * R, y: cy + Math.sin(a) * R, r: 18 });
+    });
+  };
+  place(ring1, R1);
+  place(ring2, R2);
+
+  const edgeSvg = data.edges
+    .map((e) => {
+      const a = pos.get(e.source);
+      const b = pos.get(e.target);
+      if (!a || !b) return '';
+      const stroke = REL_STROKE[e.relation] || 'var(--line-2)';
+      return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"
+        stroke="${stroke}" stroke-width="${e.origin === 'wikilink' ? 1.2 : 1.8}" ${
+          e.relation === 'related' ? '' : 'stroke-dasharray="0"'
+        } opacity="0.85" />`;
+    })
+    .join('');
+
+  const short = (t) => {
+    const s = String(t || '无标题笔记');
+    return s.length > 12 ? `${s.slice(0, 11)}…` : s;
+  };
+
+  const nodeSvg = data.nodes
+    .map((n) => {
+      const p = pos.get(n.id);
+      if (!p) return '';
+      const isRoot = n.id === root.id;
+      const isSel = n.id === graphState.selected;
+      const label = short(n.title);
+      return `<g class="gnode ${isRoot ? 'is-root' : ''} ${isSel ? 'is-sel' : ''}" data-gnode="${n.id}">
+          <circle cx="${p.x}" cy="${p.y}" r="${p.r}" />
+          ${isRoot ? '<circle class="gnode-ring" cx="' + p.x + '" cy="' + p.y + '" r="' + (p.r + 5) + '" />' : ''}
+          <text x="${p.x}" y="${p.y + p.r + 14}" text-anchor="middle">${esc(label)}</text>
+        </g>`;
+    })
+    .join('');
+
+  svg.innerHTML = `
+    <g class="gedges">${edgeSvg}</g>
+    <g class="gnodes">${nodeSvg}</g>
+    <g class="glegend">
+      ${REL_PICK.map(
+        ([k, l]) =>
+          `<g transform="translate(16,${16 + REL_PICK.findIndex((x) => x[0] === k) * 16})">
+             <line x1="0" y1="5" x2="18" y2="5" stroke="${REL_STROKE[k] || '#ccc'}" stroke-width="2"/>
+             <text x="24" y="9">${l}</text>
+           </g>`,
+      ).join('')}
+    </g>`;
+
+  $('#graphHint').textContent = `节点 ${data.nodes.length} 个 · 关系 ${data.edges.length} 条${data.truncated ? ' · 已达上限' : ''}`;
+  renderGraphSide();
+}
+
+function renderGraphSide() {
+  const data = graphState.data;
+  const side = $('#graphSide');
+  if (!data || !side) return;
+  const node = data.nodes.find((n) => n.id === graphState.selected) || data.nodes.find((n) => n.id === data.root);
+  const edges = data.edges.filter((e) => e.source === node.id || e.target === node.id);
+  side.innerHTML = `
+    <div class="gs-title">${esc(node.title || '无标题笔记')}</div>
+    <div class="gs-meta">${node.depth === 0 ? '中心笔记' : `第 ${node.depth} 层`} · 关联 ${edges.length} 条</div>
+    <div class="gs-links">
+      ${edges
+        .slice(0, 8)
+        .map((e) => {
+          const other = data.nodes.find((n) => n.id === (e.source === node.id ? e.target : e.source));
+          const dir = e.source === node.id ? '→' : '←';
+          return `<div class="gs-link">${dir} ${esc(other?.title || '（未知）')}<em>${esc(
+            (REL_PICK.find(([k]) => k === e.relation) || [, e.relation])[1],
+          )}</em></div>`;
+        })
+        .join('') || '<div class="gs-empty">这条笔记还没有关联</div>'}
+    </div>
+    <div class="gs-actions">
+      <button class="btn-dark sm" data-gopen="${node.id}">打开笔记</button>
+      <button class="btn-ghost sm" data-gcenter="${node.id}">以它为中心</button>
+    </div>`;
 }
 
 /* --------------------------------- 启动 ---------------------------------- */
