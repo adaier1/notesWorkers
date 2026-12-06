@@ -1,0 +1,479 @@
+{
+  "env": {
+    "node": "v22.23.4",
+    "platform": "win32 x64",
+    "wrangler": "4.168.0",
+    "storage": "local D1 (miniflare, 单机磁盘)",
+    "time": "2026-12-06T13:27:25.856Z"
+  },
+  "rows": [
+    {
+      "notes": 100,
+      "search_cn": {
+        "label": "中文关键词「分词」",
+        "n": 10,
+        "p50": 10.8,
+        "p95": 14.9,
+        "max": 14.9,
+        "avg": 11.1,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_cn_phrase": {
+        "label": "中文短语「知识图谱」",
+        "n": 10,
+        "p50": 9.8,
+        "p95": 13,
+        "max": 13,
+        "avg": 10.1,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_en": {
+        "label": "英文「relevance」",
+        "n": 10,
+        "p50": 9.7,
+        "p95": 15.2,
+        "max": 15.2,
+        "avg": 10.2,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_mixed": {
+        "label": "中英混排「搜索 FTS5」",
+        "n": 10,
+        "p50": 10.1,
+        "p95": 10.5,
+        "max": 10.5,
+        "avg": 9.8,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_paged": {
+        "label": "关键词 + 第 2 页",
+        "n": 10,
+        "p50": 9.9,
+        "p95": 11.2,
+        "max": 11.2,
+        "avg": 9.9,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "filter_type": {
+        "label": "类型筛选（idea）",
+        "n": 10,
+        "p50": 7.2,
+        "p95": 7.9,
+        "max": 7.9,
+        "avg": 7.3,
+        "rows": 10,
+        "backend": "none"
+      },
+      "filter_links": {
+        "label": "仅有关联筛选",
+        "n": 10,
+        "p50": 8,
+        "p95": 9.6,
+        "max": 9.6,
+        "avg": 8,
+        "rows": 20,
+        "backend": "none"
+      },
+      "list_page": {
+        "label": "列表第 1 页（20 条）",
+        "n": 10,
+        "p50": 7.1,
+        "p95": 7.4,
+        "max": 7.4,
+        "avg": 6.9,
+        "rows": 20,
+        "backend": "none"
+      },
+      "backlinks": {
+        "label": "反向链接查询",
+        "n": 10,
+        "p50": 7.6,
+        "p95": 8.7,
+        "max": 8.7,
+        "avg": 7.6
+      },
+      "graph": {
+        "label": "图谱展开 depth=1",
+        "n": 10,
+        "p50": 10.2,
+        "p95": 10.7,
+        "max": 10.7,
+        "avg": 9.9
+      },
+      "stats": {
+        "label": "知识库统计",
+        "n": 10,
+        "p50": 8.6,
+        "p95": 10,
+        "max": 10,
+        "avg": 8.7
+      },
+      "list_deep": {
+        "label": "列表第 2 页（游标）",
+        "n": 10,
+        "p50": 7.4,
+        "p95": 12.4,
+        "max": 12.4,
+        "avg": 8.1,
+        "rows": 20,
+        "backend": "none"
+      }
+    },
+    {
+      "notes": 1000,
+      "search_cn": {
+        "label": "中文关键词「分词」",
+        "n": 10,
+        "p50": 15.7,
+        "p95": 21.4,
+        "max": 21.4,
+        "avg": 16.2,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_cn_phrase": {
+        "label": "中文短语「知识图谱」",
+        "n": 10,
+        "p50": 16.7,
+        "p95": 21.2,
+        "max": 21.2,
+        "avg": 17.1,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_en": {
+        "label": "英文「relevance」",
+        "n": 10,
+        "p50": 14.5,
+        "p95": 18.2,
+        "max": 18.2,
+        "avg": 14.7,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_mixed": {
+        "label": "中英混排「搜索 FTS5」",
+        "n": 10,
+        "p50": 18.3,
+        "p95": 20.3,
+        "max": 20.3,
+        "avg": 17.3,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_paged": {
+        "label": "关键词 + 第 2 页",
+        "n": 10,
+        "p50": 16.1,
+        "p95": 18.9,
+        "max": 18.9,
+        "avg": 16.3,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "filter_type": {
+        "label": "类型筛选（idea）",
+        "n": 10,
+        "p50": 7.1,
+        "p95": 10.6,
+        "max": 10.6,
+        "avg": 8,
+        "rows": 20,
+        "backend": "none"
+      },
+      "filter_links": {
+        "label": "仅有关联筛选",
+        "n": 10,
+        "p50": 9.1,
+        "p95": 10.4,
+        "max": 10.4,
+        "avg": 8.7,
+        "rows": 20,
+        "backend": "none"
+      },
+      "list_page": {
+        "label": "列表第 1 页（20 条）",
+        "n": 10,
+        "p50": 9,
+        "p95": 11.4,
+        "max": 11.4,
+        "avg": 9.2,
+        "rows": 20,
+        "backend": "none"
+      },
+      "backlinks": {
+        "label": "反向链接查询",
+        "n": 10,
+        "p50": 9.4,
+        "p95": 14,
+        "max": 14,
+        "avg": 9.9
+      },
+      "graph": {
+        "label": "图谱展开 depth=1",
+        "n": 10,
+        "p50": 9.4,
+        "p95": 13.7,
+        "max": 13.7,
+        "avg": 9.6
+      },
+      "stats": {
+        "label": "知识库统计",
+        "n": 10,
+        "p50": 9.2,
+        "p95": 11.6,
+        "max": 11.6,
+        "avg": 9.3
+      },
+      "list_deep": {
+        "label": "列表第 2 页（游标）",
+        "n": 10,
+        "p50": 7.2,
+        "p95": 8.4,
+        "max": 8.4,
+        "avg": 7.2,
+        "rows": 20,
+        "backend": "none"
+      }
+    },
+    {
+      "notes": 5000,
+      "search_cn": {
+        "label": "中文关键词「分词」",
+        "n": 10,
+        "p50": 58.2,
+        "p95": 74.4,
+        "max": 74.4,
+        "avg": 55.9,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_cn_phrase": {
+        "label": "中文短语「知识图谱」",
+        "n": 10,
+        "p50": 47.1,
+        "p95": 68.4,
+        "max": 68.4,
+        "avg": 49.2,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_en": {
+        "label": "英文「relevance」",
+        "n": 10,
+        "p50": 39.4,
+        "p95": 41.7,
+        "max": 41.7,
+        "avg": 39.5,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_mixed": {
+        "label": "中英混排「搜索 FTS5」",
+        "n": 10,
+        "p50": 43.3,
+        "p95": 47.2,
+        "max": 47.2,
+        "avg": 43.9,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_paged": {
+        "label": "关键词 + 第 2 页",
+        "n": 10,
+        "p50": 45.7,
+        "p95": 49.6,
+        "max": 49.6,
+        "avg": 46.4,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "filter_type": {
+        "label": "类型筛选（idea）",
+        "n": 10,
+        "p50": 13.6,
+        "p95": 17.6,
+        "max": 17.6,
+        "avg": 14.1,
+        "rows": 20,
+        "backend": "none"
+      },
+      "filter_links": {
+        "label": "仅有关联筛选",
+        "n": 10,
+        "p50": 9,
+        "p95": 10.4,
+        "max": 10.4,
+        "avg": 9,
+        "rows": 20,
+        "backend": "none"
+      },
+      "list_page": {
+        "label": "列表第 1 页（20 条）",
+        "n": 10,
+        "p50": 7.2,
+        "p95": 9.3,
+        "max": 9.3,
+        "avg": 7.4,
+        "rows": 20,
+        "backend": "none"
+      },
+      "backlinks": {
+        "label": "反向链接查询",
+        "n": 10,
+        "p50": 7.4,
+        "p95": 8.4,
+        "max": 8.4,
+        "avg": 7.4
+      },
+      "graph": {
+        "label": "图谱展开 depth=1",
+        "n": 10,
+        "p50": 9.3,
+        "p95": 10.8,
+        "max": 10.8,
+        "avg": 9.5
+      },
+      "stats": {
+        "label": "知识库统计",
+        "n": 10,
+        "p50": 24.2,
+        "p95": 32,
+        "max": 32,
+        "avg": 25.2
+      },
+      "list_deep": {
+        "label": "列表第 2 页（游标）",
+        "n": 10,
+        "p50": 6.7,
+        "p95": 7.3,
+        "max": 7.3,
+        "avg": 6.6,
+        "rows": 20,
+        "backend": "none"
+      }
+    },
+    {
+      "notes": 10000,
+      "search_cn": {
+        "label": "中文关键词「分词」",
+        "n": 10,
+        "p50": 81.2,
+        "p95": 107.9,
+        "max": 107.9,
+        "avg": 83.6,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_cn_phrase": {
+        "label": "中文短语「知识图谱」",
+        "n": 10,
+        "p50": 82.3,
+        "p95": 88.6,
+        "max": 88.6,
+        "avg": 83.4,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_en": {
+        "label": "英文「relevance」",
+        "n": 10,
+        "p50": 69.7,
+        "p95": 73.9,
+        "max": 73.9,
+        "avg": 69.4,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_mixed": {
+        "label": "中英混排「搜索 FTS5」",
+        "n": 10,
+        "p50": 76.5,
+        "p95": 82.9,
+        "max": 82.9,
+        "avg": 77.4,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "search_paged": {
+        "label": "关键词 + 第 2 页",
+        "n": 10,
+        "p50": 80.7,
+        "p95": 99.7,
+        "max": 99.7,
+        "avg": 84.1,
+        "rows": 20,
+        "backend": "fts5"
+      },
+      "filter_type": {
+        "label": "类型筛选（idea）",
+        "n": 10,
+        "p50": 15.5,
+        "p95": 17.6,
+        "max": 17.6,
+        "avg": 15.5,
+        "rows": 20,
+        "backend": "none"
+      },
+      "filter_links": {
+        "label": "仅有关联筛选",
+        "n": 10,
+        "p50": 10.5,
+        "p95": 11.9,
+        "max": 11.9,
+        "avg": 10.5,
+        "rows": 20,
+        "backend": "none"
+      },
+      "list_page": {
+        "label": "列表第 1 页（20 条）",
+        "n": 10,
+        "p50": 6.8,
+        "p95": 8.7,
+        "max": 8.7,
+        "avg": 7.1,
+        "rows": 20,
+        "backend": "none"
+      },
+      "backlinks": {
+        "label": "反向链接查询",
+        "n": 10,
+        "p50": 7.8,
+        "p95": 9.4,
+        "max": 9.4,
+        "avg": 7.9
+      },
+      "graph": {
+        "label": "图谱展开 depth=1",
+        "n": 10,
+        "p50": 9.6,
+        "p95": 11.8,
+        "max": 11.8,
+        "avg": 9.5
+      },
+      "stats": {
+        "label": "知识库统计",
+        "n": 10,
+        "p50": 39.3,
+        "p95": 45,
+        "max": 45,
+        "avg": 39.1
+      },
+      "list_deep": {
+        "label": "列表第 2 页（游标）",
+        "n": 10,
+        "p50": 7.2,
+        "p95": 8.2,
+        "max": 8.2,
+        "avg": 7.1,
+        "rows": 20,
+        "backend": "none"
+      }
+    }
+  ]
+}

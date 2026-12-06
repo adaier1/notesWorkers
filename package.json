@@ -13,7 +13,10 @@
     "db:migrate:remote": "wrangler d1 migrations apply notes-db --remote",
     "db:migrations:list": "wrangler d1 migrations list notes-db --remote",
     "db:migrations:list:local": "wrangler d1 migrations list notes-db --local",
-    "check": "wrangler deploy --dry-run"
+    "check": "wrangler deploy --dry-run",
+    "test": "node tests/run.mjs",
+    "test:perf": "node tests/perf.mjs",
+    "reindex": "node scripts/reindex.mjs"
   },
   "devDependencies": {
     "wrangler": "^4.0.0"

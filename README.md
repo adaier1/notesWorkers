@@ -25,13 +25,20 @@
 ```
 notesWorkers/
 ├─ src/index.js      Worker：会话鉴权 + 全部 /api 接口 + 首次自动初始化
+├─ src/search.js     全文搜索：CJK 切分、FTS5 查询、相关度、游标分页、LIKE 兜底
+├─ src/links.js      笔记关联：[[标题]] 解析、note_links、反链、图谱、统计、孤立/失效检测
 ├─ public/           前端（无构建，纯静态）
 │  ├─ index.html
 │  ├─ styles.css
 │  └─ app.js
 ├─ migrations/       D1 迁移文件（0001_init.sql 为初始结构，后续按 0002_xxx.sql 递增）
 ├─ scripts/
-│  └─ prepare-config.js  部署前注入 D1 id、校验配置与密钥
+│  ├─ prepare-config.js  部署前注入 D1 id、校验配置与密钥
+│  └─ reindex.mjs        迁移后重建搜索索引与关联（幂等、可分页续跑）
+├─ tests/
+│  ├─ run.mjs            端到端测试（独立本地 D1，64 项）
+│  └─ perf.mjs           性能测试（100/1000/5000/10000 篇）
+├─ docs/                审计报告、API / MCP 文档、测试与性能报告、部署回滚说明
 ├─ .github/workflows/deploy.yml  GitHub Actions：迁移 D1 + 部署 Worker
 ├─ wrangler.jsonc    Workers / 静态资源 / D1 绑定配置（database_id 是占位符）
 ├─ .dev.vars         本地开发用的会话密钥（勿提交）
@@ -47,11 +54,11 @@ notesWorkers/
 - **排序**：综合（置顶优先）、最近更新、字数最多、标题。时间排序按时间戳倒序，最新的永远在最上面；同一秒的按 id 兜底，顺序不会来回抖。
 - **回到页面自动同步**：切到别的窗口再回来（或从别的标签页切回），如果距上次拉取超过 8 秒，会静默重拉一次数据并重排列表 —— agent 用 MCP 写了新笔记、或另一台设备改过库，回来看到的就是最新顺序，阅读位置不跳。编辑态和弹框打开时不会打断。
 - **卡片时间**：今天更新过的笔记显示「时分」（如 `18:56`），更早的显示「月.日」，鼠标悬停看完整时间。
-- **全文搜索**：标题 + 正文 + 标签，输入即筛。
+- **全文搜索（服务端）**：`GET /api/search` 走 D1 FTS5，标题 / 正文 / 标签 / 分类一起搜。中文按「逐字切分 + 字序短语」处理（默认 unicode61 不分中文，实测过 trigram 也不支持 2 字词），英文按词并支持前缀，中英混排可用。结果带相关度（标题精确 > 标题包含 > 词频）、命中片段与关键词高亮，支持分类/标签/类型/状态/置顶/时间/是否有关联的组合筛选，游标分页（默认 20 条，最多 50）。列表搜索不再拉正文，1 万篇时 p50 约 80ms（见 `docs/PERF.md`）。FTS 不可用时自动降级 LIKE，接口形状不变。
 - **卡片信息**：分类、类型、草稿 / 置顶标记、标签、字数、预计阅读分钟、更新时间。
 - **详情页阅读**：点卡片进入独立阅读页 —— 图标 + 标题 + 「编辑」按钮、标签、六项信息栏（分类 / 类型 / 状态 / 字数 / 阅读时长 / 更新时间）、Markdown 正文。左上角圆形返回按钮，`Esc` 也能返回列表。
 - **站内编辑**：详情页点「编辑」切换成编辑态 —— 标题、分类 / 类型 / 状态下拉、标签多选、Markdown 输入框与「编辑 / 预览」双 Tab、字数统计；保存后自动回到阅读页。`⌘/Ctrl + S` 保存，`Esc` 取消。新建笔记直接进入编辑态。
-- **笔记关联（双向）**：正文里写 `[[另一篇笔记的标题]]`（或 `[[标题|显示文字]]`）就建立了关联，渲染成站内链接，点一下直接跳到那篇；正文底部「关联笔记」区块分组列出「本文提到」和「被这些笔记提到」（反链），卡片带分类、更新时间和摘要。写了找不到的标题会以虚线下划线显示，并在区块底部提示「未找到」。编辑栏的「关联笔记」按钮可以搜索并插入，不用背标题。关联在前端按标题解析，不建表、不加接口；改标题时服务端会自动把别处指向旧标题的引用改写成新标题，所以链接不会断。拿不准标题时也可以写 `[[id:笔记id]]`；早期 agent 写成「（id `uuid`）」的老笔记同样能识别——渲染时会自动换成标题链接，括号里的 id 不再显示。
+- **笔记关联（稳定 ID）**：正文里写 `[[另一篇笔记的标题]]`（或 `[[标题|显示文字]]`）仍然是入口，但保存时会解析成 `note_links` 里的一条**按笔记 ID** 的有向记录，改标题不再影响关联。右侧信息栏按「本文关联 / 被这些笔记关联」分组展示，卡片带关联类型（引用 / 相关 / 上级主题 / 子主题 / 来源于 / 补充说明）与来源（正文链接 / 手动）。`[[id:uuid]]` 与旧写法「（id `uuid`）」同样识别。右侧「＋」可搜索笔记手动建立关联；「知识图谱」按钮打开局部图谱（SVG，按需逐层展开，点节点看详情、可「以它为中心」继续探索）。正文里写了但找不到目标的 `[[标题]]` 会进 `note_link_refs`，可用「失效链接」接口列出。
 - **删除只在编辑态**：阅读页不提供删除入口，避免误删；编辑页右上角并排放「删除（红底白字）」和「保存（白底描边）」，删除仍需二次确认。
 - **MCP 服务**：内置一个 MCP（Streamable HTTP）端点，把地址加进 Cherry Studio / Cursor / Claude 等客户端后，agent 就能把整理好的内容直接写成笔记（见下方「MCP」）。
 - **三种视图**：三平铺 / 网格 / 列表，选择记在 localStorage。
@@ -236,8 +243,12 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 - `app_settings`：键值配置，目前只存 `mcp_key`
 - `notes`：笔记，`tags` 存 JSON 数组；`excerpt` 和 `word_count` 在写入时由 Worker 生成
 - `note_categories`：笔记 ↔ 分类的关联表（一篇笔记可挂多个分类，`sort` 决定展示顺序）。`notes.category_id` 退化为「主分类」= 第一个勾选的分类，只为兼容旧逻辑保留
+- `note_tags`（2.0）：笔记 ↔ 标签，从 `notes.tags` JSON 回填、写入时双写；按标签筛选与计数走索引，不再全表 LIKE
+- `note_links`（2.0）：按笔记 ID 的有向关联，`UNIQUE(source, target, relation_type)`，`CHECK` 禁自关联；反向关系通过查 `target_note_id` 得到，不重复存两行
+- `note_link_refs`（2.0）：正文里出现过的 `[[标题]]` 扫描结果，`resolved_note_id` 为空即「失效引用」
+- `notes_fts`（2.0）：FTS5 独立索引表（`note_id/title/body/tags/cats/body_plain`，unicode61），正文写入前做 CJK 逐字切分；`body_plain` 用来生成摘要片段
 
-以上结构定义在 `migrations/0001_init.sql`（初始迁移），多分类在 `migrations/0003_note_categories.sql`，索引一并建在迁移里。
+以上结构定义在 `migrations/0001_init.sql`（初始迁移），多分类在 `migrations/0003_note_categories.sql`，2.0 的搜索与关联在 `migrations/0004_search_and_links.sql`（全部 `IF NOT EXISTS`，可重复执行），索引一并建在迁移里。
 
 ## 接口一览
 
@@ -267,12 +278,27 @@ PATCH  /api/tags/:id            { name?, hue? }
 DELETE /api/tags/:id
 POST   /api/nav/reorder         { type: 'categories'|'tags'|'groups', ids: [] }
 POST   /api/nav/reset           清空导航，只重建两个空分组（笔记保留，分类会丢）
+
+GET    /api/search             q / category / tag / type / status / pinned / has_links /
+                               from / to / time / sort / cursor / limit   → 结果 + total + nextCursor
+GET    /api/notes/:id/links    出边 / 入边 / 失效引用
+POST   /api/links              { source, target, relation, label }
+DELETE /api/links              ?source=&target=&relation=
+GET    /api/graph              ?id=&depth=1|2&limit=
+GET    /api/stats              知识库统计
+GET    /api/insights           ?kind=orphans|broken|duplicates|all
+GET    /api/tags               标签 / 分类目录（带计数）
+POST   /api/admin/reindex      ?what=fts|links|all&offset=&limit=   重建索引（幂等）
+POST   /api/admin/links        只重建 [[标题]] → note_links
+POST   /api/admin/dedupe       清理重复关联 / 悬挂记录
 ```
+
+`GET /api/bootstrap?lean=1`、`GET /api/notes?lean=1` 不返回正文（本站前端用），打开详情时再 `GET /api/notes/:id`。完整参数与返回结构见 **`docs/api-2.0.md`**，MCP 工具见 **`docs/mcp-2.0.md`**，上线步骤见 **`docs/deploy-2.0.md`**。
 
 ## 注意事项
 
 - `assets.run_worker_first` 必须为 `true`，否则 `/api/*` 会先被静态资源匹配走。
-- `/api/bootstrap` 会返回全部笔记正文，方便前端做即时搜索；笔记量到几千篇、单篇又很长时可以改成只返回摘要，另做 `/api/search`。
+- `/api/bootstrap` 默认仍返回全部正文（兼容旧客户端）；本站前端已改用 `?lean=1` + 服务端搜索，几万篇也不会把正文全量传到浏览器。
 - 删分类不会删笔记（变未分类）；删标签会从所有笔记上摘掉。
 - 想调整配色只改 `public/styles.css` 顶部的 CSS 变量即可。
 - 改密码后，其他设备已登录的 Cookie 在过期前（30 天）仍然有效；要立刻全部踢下线，换掉 `SESSION_SECRET` 并重新 `wrangler deploy`。
