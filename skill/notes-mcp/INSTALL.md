@@ -8,7 +8,7 @@
 
 ## 0. 2.0 装了什么
 
-13 个文件（加上本文件是 14 个），比 1.x 多了五个参考文档、两个脚本、两个配置样例：
+14 个文件（加上本文件是 15 个），比 1.x 多了六个参考文档、两个脚本、两个配置样例：
 
 ```
 SKILL.md                       调度规则：铁律、主流程、意图分流
@@ -18,6 +18,7 @@ references/
   note-templates.md            8 套笔记模板
   category-rules.md            分类与标签规则、同义词
   deduplication.md             URL 规范化与判重
+  linking.md                   笔记关联（[[标题]]）的判定与写法
   source-adapters.md           各类来源的采集方法
   knowledge-management.md      检索/补充/修订/关联/审查/批量
   security-rules.md            注入防护、脱敏、防覆盖
@@ -75,6 +76,7 @@ references/mcp-tools.md \
 references/note-templates.md \
 references/category-rules.md \
 references/deduplication.md \
+references/linking.md \
 references/source-adapters.md \
 references/knowledge-management.md \
 references/security-rules.md \
@@ -106,7 +108,7 @@ $dest = Join-Path $env:USERPROFILE '.workbuddy\skills\notes-mcp'   # ← 占位�
 $files = @(
   'SKILL.md',
   'references/mcp-tools.md', 'references/note-templates.md', 'references/category-rules.md',
-  'references/deduplication.md', 'references/source-adapters.md',
+  'references/deduplication.md', 'references/linking.md', 'references/source-adapters.md',
   'references/knowledge-management.md', 'references/security-rules.md',
   'scripts/check-mcp.sh', 'scripts/health-check.sh', 'scripts/validate-note.py',
   'config/settings.example.json', 'config/aliases.example.json'
@@ -127,7 +129,7 @@ Write-Output "fail=$fail"
 
 ```bash
 DEST=<第 1 步选定的目录>
-find "$DEST" -type f | wc -l          # 应为 14（不含 INSTALL.md 时 13）
+find "$DEST" -type f | wc -l          # 应为 15（不含 INSTALL.md 时 14）
 head -4 "$DEST/SKILL.md"              # 应看到 name: notes-mcp 与 description
 grep -c '^## ' "$DEST/SKILL.md"       # 应 ≥ 5，太少说明下到了 404 页面
 ```
@@ -135,7 +137,7 @@ grep -c '^## ' "$DEST/SKILL.md"       # 应 ≥ 5，太少说明下到了 404 �
 检查点：
 
 - `SKILL.md` 第一行是 `---`，且含 `name: notes-mcp`。
-- `references/` 下有 7 个 `.md`，`scripts/` 下有 3 个文件，`config/` 下有 2 个 `.json`。
+- `references/` 下有 8 个 `.md`，`scripts/` 下有 3 个文件，`config/` 下有 2 个 `.json`。
 - 每个文件大小都不为 0；没有多出来的 `*.html`、`*.txt`。
 - 可选：`python "$DEST/scripts/validate-note.py" - <<< '{}'` 应报「缺 title」，说明脚本能跑。
 

@@ -57,6 +57,18 @@ INJECTION = re.compile(
 
 TRACKING = re.compile(r"[?&](?:utm_[a-z]+|spm|ref|ref_src|fbclid|gclid|igshid|scene)=", re.I)
 
+# 关联链接：[[标题]] / [[标题|显示文字]]，规则与应用前端 public/app.js 的 linkRefs 一致
+WIKILINK = re.compile(r"\[\[([^\[\]|\n]{1,200})(?:\|([^\[\]\n]{1,200}))?\]\]")
+ID_REF = re.compile(r"[（(]\s*id[：:]?\s*`?([0-9a-fA-F][0-9a-fA-F-]{7,40})`?\s*[）)]", re.I)
+FENCE_BLOCK = re.compile(r"```[\s\S]*?```")
+INLINE_CODE = re.compile(r"`[^`\n]*`")
+
+
+def norm_title(s):
+    """和应用一致：去首尾空白、连续空白压成一个、转小写。"""
+    return re.sub(r"\s+", " ", str(s or "").strip()).lower()
+
+
 
 def load(path):
     try:
@@ -189,6 +201,30 @@ def check(note):
             warns.append("开头像模板腔（「本文介绍了…」），改成直接说结论")
         if "TODO" in content or "待补充" in content:
             warns.append("正文含 TODO / 待补充 —— 确认是否该用 status=draft")
+
+        # --- 关联链接 ---
+        outside_code = INLINE_CODE.sub(" ", FENCE_BLOCK.sub(" ", content))
+        links = WIKILINK.findall(outside_code)
+        all_links = WIKILINK.findall(content)
+        opens = content.count("[[")
+        if opens > len(all_links):
+            errors.append(
+                "%d 个 [[ 没配成合法链接（需闭合 ]]、不含 [ ] | 换行、标题 ≤200 字），会原样渲染"
+                % (opens - len(all_links))
+            )
+        if len(all_links) > len(links):
+            warns.append("%d 个 [[ ]] 写在代码块/行内代码里，不参与关联" % (len(all_links) - len(links)))
+        if len(links) > 4:
+            warns.append("关联 %d 个，规则是 0–4 个强相关（见 linking.md）" % len(links))
+        if links:
+            self_key = norm_title(title)
+            for raw_title, _label in links:
+                if self_key and norm_title(raw_title) == self_key:
+                    warns.append("链到自己（%s），不计入关联" % raw_title.strip())
+                    break
+            oks.append("%d 个关联链接" % len(links))
+        if ID_REF.search(content):
+            warns.append("正文用「（id xxx）」交代关联，应改写成 [[标题]] 或 [[id:uuid]]")
 
     # --- 敏感信息与注入残留 ---
     haystack = content + "\n" + source_url + "\n" + " ".join(clean_tags)
