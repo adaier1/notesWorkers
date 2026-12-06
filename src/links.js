@@ -30,6 +30,9 @@ export const RELATION_META = {
 };
 
 const ID_REF_RE = /\[\[id[:：]\s*([0-9a-fA-F-]{8,40})\]\]/g;
+/* 兼容早期 agent 的写法：正文里用「（id `uuid`）」标注关联（没有写成 [[标题]]）。
+   前端一直能识别它，服务端也必须认，否则升级后这些老笔记的关联会「消失」。 */
+const LEGACY_ID_REF_RE = /[（(]\s*id[：:]?\s*`?([0-9a-fA-F][0-9a-fA-F-]{7,40})`?\s*[）)]/g;
 const WIKI_RE = /\[\[([^\[\]|\n]{1,200})(?:\|([^\[\]\n]{1,200}))?\]\]/g;
 
 export function normTitle(s) {
@@ -39,13 +42,24 @@ export function normTitle(s) {
 /** 正文 → 引用列表（代码块 / 行内代码里的不算） */
 export function parseRefs(content) {
   const text = String(content || '');
-  const clean = text.replace(/```[\s\S]*?```/g, ' ').replace(/`[^`\n]*`/g, ' ');
+  const noFences = text.replace(/```[\s\S]*?```/g, ' ');
+  const clean = noFences.replace(/`[^`\n]*`/g, ' ');
   const out = [];
   const seen = new Set();
 
   let m;
   ID_REF_RE.lastIndex = 0;
   while ((m = ID_REF_RE.exec(text))) {
+    const id = m[1].trim();
+    const key = `id:${id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ kind: 'id', id, title: '', label: '' });
+  }
+
+  // 旧式写法里的 id 包在行内代码里（`uuid`），所以要在「只去围栏、保留行内代码」的文本上扫
+  LEGACY_ID_REF_RE.lastIndex = 0;
+  while ((m = LEGACY_ID_REF_RE.exec(noFences))) {
     const id = m[1].trim();
     const key = `id:${id}`;
     if (seen.has(key)) continue;

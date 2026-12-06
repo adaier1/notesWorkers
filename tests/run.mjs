@@ -139,6 +139,11 @@ try {
     kind: 'idea',
   });
   const nOrphan = await mk({ title: '孤立笔记', content: '没有任何关联的随笔，用来测试孤立检测。' });
+  // 早期 agent 的老写法：「（id `uuid`）」，必须也能解析成关联
+  const nLegacy = await mk({
+    title: '旧式 id 引用',
+    content: `这段是老写法：（id \`${nFts.id}\`），应该和 [[标题]] 一样被识别成关联。`,
+  });
 
   /* ------------------------------ 迁移幂等 ------------------------------ */
   section('迁移与索引');
@@ -190,7 +195,7 @@ try {
   }
 
   const r7 = await s('q=');
-  check('空查询返回列表模式', r7.status === 200 && r7.data.backend === 'none' && r7.data.results.length >= 4);
+  check('空查询返回列表模式', r7.status === 200 && r7.data.backend === 'none' && r7.data.results.length >= 5);
 
   const r8 = await s('q=' + encodeURIComponent('搜索') + '&tag=' + encodeURIComponent('图谱'));
   check('标签筛选生效', r8.data.results.length === 0, JSON.stringify(r8.data.results.map((x) => x.title)));
@@ -207,10 +212,10 @@ try {
   const r12 = await s('q=&has_links=1');
   check('仅有关联筛选', r12.data.results.length >= 2 && r12.data.results.every((x) => x.title !== '孤立笔记'));
 
-  const p1 = await s('q=&limit=2');
-  const p2 = await s('q=&limit=2&cursor=' + encodeURIComponent(p1.data.nextCursor));
+  const p1 = await s('q=&limit=3');
+  const p2 = await s('q=&limit=3&cursor=' + encodeURIComponent(p1.data.nextCursor));
   const idsP = [...p1.data.results, ...p2.data.results].map((x) => x.id);
-  check('游标分页不重不漏（2 页共 4 篇）', idsP.length === 4 && new Set(idsP).size === 4, JSON.stringify(idsP));
+  check('游标分页不重不漏（3+2=5 篇）', idsP.length === 5 && new Set(idsP).size === 5, JSON.stringify(idsP));
   check('分页 hasMore/nextCursor', p1.data.hasMore === true && !!p1.data.nextCursor && p2.data.hasMore === false);
 
   const q1 = await s('q=&limit=1');
@@ -224,6 +229,9 @@ try {
 
   /* -------------------------------- 关联 -------------------------------- */
   section('笔记关联');
+  const legacyLinks = await req(`/api/notes/${nLegacy.id}/links`);
+  check('旧式（id `uuid`）也能解析成关联', legacyLinks.data.out.some((o) => o.note_id === nFts.id), JSON.stringify(legacyLinks.data.counts));
+
   const links1 = await req(`/api/notes/${nSearch.id}/links`);
   check('正文 [[标题]] 解析成 ID 关联', links1.data.out.some((o) => o.note_id === nFts.id), JSON.stringify(links1.data.counts));
   check('关联类型为 references', links1.data.out[0].relation === 'references' && links1.data.out[0].origin === 'wikilink');
@@ -233,7 +241,7 @@ try {
   check('反向关系标为 referenced_by', back1.data.back[0].reverse_relation === 'referenced_by');
 
   const stats = await req('/api/stats');
-  check('统计：笔记数正确', stats.data.notes === 4, String(stats.data.notes));
+  check('统计：笔记数正确', stats.data.notes === 5, String(stats.data.notes));
   check('统计：孤立笔记数正确', stats.data.orphan_notes === 2, String(stats.data.orphan_notes));
 
   const orph = await req('/api/insights?kind=orphans');
