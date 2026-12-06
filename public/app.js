@@ -720,6 +720,7 @@ function renderDetailView() {
     }
     el.innerHTML = readHTML(note);
     buildToc();
+    bindSidePick();
   }
   if (!keepScrollOnRender) $('#content').scrollTop = 0;
 }
@@ -742,22 +743,253 @@ function emptyDraft() {
   };
 }
 
-function metaItem(label, value) {
-  return `<div class="meta-item"><span>${label}</span><b>${esc(value)}</b></div>`;
+/* 右侧信息栏的一行：左边标签、右边值 */
+function sideRow(label, value, valueTitle = '') {
+  const title = valueTitle ? ` title="${esc(valueTitle)}"` : '';
+  return `<div class="side-row"><span>${label}</span><b class="side-val"${title}>${value}</b></div>`;
 }
 
 /* 原文：不铺全链接，只给一个短文字 + 外链图标，真实地址放 href/title */
-function metaLink(url) {
-  if (!url) {
-    return `<div class="meta-item"><span>原文</span><b class="meta-none">未添加</b></div>`;
+function sideLinkRow(url) {
+  if (!url) return sideRow('原文链接', '<em class="side-none">未添加</em>');
+  return sideRow(
+    '原文链接',
+    `<a class="side-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}">打开链接${ICON_EXT}</a>`,
+  );
+}
+
+/* --------------------- 右侧信息栏：标签 / 分类 就地增删 --------------------- */
+/* 折叠状态记在 localStorage，刷新后保持上次的选择 */
+const SIDE_FOLD_KEY = 'ns.sideFold';
+let sideFold = (() => {
+  try {
+    return JSON.parse(localStorage.getItem(SIDE_FOLD_KEY)) || {};
+  } catch {
+    return {};
   }
-  return `<div class="meta-item"><span>原文</span><b><a class="meta-link" href="${esc(url)}" target="_blank" rel="noopener noreferrer" title="${esc(url)}"><span>打开链接</span>${ICON_EXT}</a></b></div>`;
+})();
+/* 当前展开的「加标签 / 加分类」小面板：{ kind: 'tag' | 'cat', q } */
+let sidePick = null;
+
+function saveSideFold() {
+  try {
+    localStorage.setItem(SIDE_FOLD_KEY, JSON.stringify(sideFold));
+  } catch {
+    /* 隐私模式下写不进去，忽略 */
+  }
+}
+
+/* 一行小标签：文字 + × 移除按钮；末尾永远跟一个虚线「＋」 */
+function sideChip(label, offAttr, title) {
+  return (
+    `<span class="side-chip"><span class="side-chip-txt">${label}</span>` +
+    `<button class="side-chip-x" ${offAttr} title="${esc(title)}" aria-label="${esc(title)}">×</button></span>`
+  );
+}
+
+function sideChipsHTML(kind, n) {
+  const addBtn = `<button class="side-chip-add" data-chip-add="${kind}" title="添加${kind === 'tag' ? '标签' : '分类'}" aria-label="添加${kind === 'tag' ? '标签' : '分类'}">＋</button>`;
+  if (kind === 'tag') {
+    const list = (n.tags || []).map(tagById).filter(Boolean);
+    const chips = list
+      .map((t) => sideChip(`#${esc(t.name)}`, `data-tag-off="${t.id}"`, `移除标签 ${t.name}`))
+      .join('');
+    return (chips || '<span class="side-chip-empty">未添加</span>') + addBtn;
+  }
+  const list = catsOf(n);
+  const chips = list
+    .map((c) => sideChip(esc(c.name), `data-cat-off="${c.id}"`, `移除分类 ${c.name}`))
+    .join('');
+  return (chips || '<span class="side-chip-empty">未分类</span>') + addBtn;
+}
+
+/* 小面板里的候选列表：已挂上的不再列；标签还可以直接拿输入框里的字新建 */
+function sidePickListHTML(kind, q) {
+  const note = noteById(state.currentId);
+  if (!note) return '';
+  const text = q.trim();
+  const ql = text.toLowerCase();
+  const hit = (name) => !ql || String(name).toLowerCase().includes(ql);
+
+  if (kind === 'tag') {
+    const chosen = note.tags || [];
+    const items = state.tags.filter((t) => !chosen.includes(t.id) && hit(t.name));
+    const exact = state.tags.some((t) => String(t.name).trim().toLowerCase() === ql);
+    const parts = [];
+    if (text && !exact) {
+      parts.push(`<button class="side-pick-item new" data-tag-new="1">＋ 新建「${esc(text)}」</button>`);
+    }
+    items.forEach((t) => parts.push(`<button class="side-pick-item" data-tag-on="${t.id}">#${esc(t.name)}</button>`));
+    if (!parts.length) parts.push('<div class="side-pick-empty">没有可加的标签</div>');
+    return parts.join('');
+  }
+
+  const chosen = catIdsOf(note);
+  const items = state.categories.filter((c) => !chosen.includes(c.id) && hit(c.name));
+  return items.length
+    ? items.map((c) => `<button class="side-pick-item" data-cat-on="${c.id}">${esc(c.name)}</button>`).join('')
+    : '<div class="side-pick-empty">没有可加的分类，可在「编辑导航」里新建</div>';
+}
+
+function sidePickHTML(kind) {
+  const open = !!sidePick && sidePick.kind === kind;
+  const q = open ? sidePick.q || '' : '';
+  return `<div class="side-pick"${open ? '' : ' hidden'}>
+      <input class="side-pick-input" type="text" spellcheck="false" autocomplete="off"
+        placeholder="${kind === 'tag' ? '搜索或新建标签…' : '搜索分类…'}" value="${esc(q)}" />
+      <div class="side-pick-list">${open ? sidePickListHTML(kind, q) : ''}</div>
+    </div>`;
+}
+
+function sideSecHTML(kind, title, n) {
+  const folded = !!sideFold[kind];
+  return `<section class="side-sec">
+      <button class="side-sec-head" type="button" data-sec-fold="${kind}" aria-expanded="${folded ? 'false' : 'true'}">
+        <span>${title}</span>${ICON_CHEV}
+      </button>
+      <div class="side-sec-body"${folded ? ' hidden' : ''}>
+        <div class="side-chips">${sideChipsHTML(kind, n)}</div>
+        ${sidePickHTML(kind)}
+      </div>
+    </section>`;
+}
+
+/* 只重画详情页，别把阅读位置甩回顶部 */
+function rerenderDetail() {
+  if (state.route !== 'detail') return;
+  const box = $('#content');
+  const sc = box ? box.scrollTop : 0;
+  keepScrollOnRender = true;
+  try {
+    renderRoute();
+  } finally {
+    keepScrollOnRender = false;
+  }
+  if (box) box.scrollTop = sc;
+}
+
+/* 小面板里的输入框每次重画都是新节点，绑事件放在渲染之后 */
+function bindSidePick() {
+  const input = document.querySelector('.side-pick:not([hidden]) .side-pick-input');
+  if (!input) return;
+  input.addEventListener('input', () => {
+    if (!sidePick) return;
+    sidePick.q = input.value;
+    const list = input.parentElement.querySelector('.side-pick-list');
+    if (list) list.innerHTML = sidePickListHTML(sidePick.kind, input.value);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      sidePick = null;
+      rerenderDetail();
+      return;
+    }
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      const first = input.parentElement.querySelector('.side-pick-list .side-pick-item');
+      if (first) first.click();
+    }
+  });
+  input.focus();
+  input.setSelectionRange(input.value.length, input.value.length);
+}
+
+function closeSidePick() {
+  if (!sidePick) return;
+  sidePick = null;
+  rerenderDetail();
+}
+
+function toggleSideFold(kind) {
+  const folded = !sideFold[kind];
+  sideFold[kind] = folded;
+  saveSideFold();
+  const head = document.querySelector(`[data-sec-fold="${kind}"]`);
+  const body = head && head.parentElement.querySelector('.side-sec-body');
+  if (head) head.setAttribute('aria-expanded', folded ? 'false' : 'true');
+  if (!body) return;
+  body.hidden = folded;
+  // 收起时顺手把没提交的「加标签」面板关掉，下次展开是干净状态
+  if (folded && sidePick && sidePick.kind === kind) {
+    sidePick = null;
+    const picker = body.querySelector('.side-pick');
+    if (picker) picker.hidden = true;
+  }
+}
+
+function toggleSidePick(kind) {
+  const same = !!sidePick && sidePick.kind === kind;
+  if (same) {
+    sidePick = null;
+    rerenderDetail();
+    return;
+  }
+  sidePick = { kind, q: '' };
+  if (sideFold[kind]) {
+    sideFold[kind] = false;
+    saveSideFold();
+  }
+  rerenderDetail();
+}
+
+/* 改标签 / 分类都只 PATCH 这两个字段，服务端其余字段原样保留 */
+async function patchNoteFields(id, patch, okMsg) {
+  try {
+    await api(`/notes/${id}`, { method: 'PATCH', body: patch });
+    sidePick = null;
+    await loadData({ silent: true });
+    if (okMsg) toast(okMsg);
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+function addTagToNote(id, tagId) {
+  const note = noteById(id);
+  if (!note) return;
+  const tags = [...(note.tags || [])];
+  if (!tags.includes(tagId)) tags.push(tagId);
+  return patchNoteFields(id, { tags }, '已添加标签');
+}
+
+function removeTagFromNote(id, tagId) {
+  const note = noteById(id);
+  if (!note) return;
+  return patchNoteFields(id, { tags: (note.tags || []).filter((t) => t !== tagId) }, '已移除标签');
+}
+
+function addCatToNote(id, catId) {
+  const note = noteById(id);
+  if (!note) return;
+  const ids = catIdsOf(note);
+  if (!ids.includes(catId)) ids.push(catId);
+  return patchNoteFields(id, { category_ids: ids }, '已添加分类');
+}
+
+function removeCatFromNote(id, catId) {
+  const note = noteById(id);
+  if (!note) return;
+  return patchNoteFields(id, { category_ids: catIdsOf(note).filter((c) => c !== catId) }, '已移除分类');
+}
+
+async function createTagOnNote(id, name) {
+  const clean = String(name || '').trim();
+  if (!clean) return;
+  try {
+    const { tag } = await api('/tags', { method: 'POST', body: { name: clean, hue: Math.floor(Math.random() * 360) } });
+    state.tags.push(tag);
+    const note = noteById(id);
+    await patchNoteFields(id, { tags: [...(note?.tags || []), tag.id] }, '已新建并添加标签');
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
 }
 
 function readHTML(n) {
   const cats = catsOf(n);
   const cat = cats[0] || null;
-  const tags = (n.tags || []).map(tagById).filter(Boolean);
   const words = n.word_count || 0;
   const mins = Math.max(1, Math.round(words / 320));
   const chips = [
@@ -786,20 +1018,21 @@ function readHTML(n) {
           </div>
         </div>
 
-        ${tags.length ? `<div class="detail-tags">${tags.map((t) => `<span class="tag-pill" style="--hue:${t.hue}">#${esc(t.name)}</span>`).join('')}</div>` : ''}
-
-        <div class="meta-row">
-          ${metaItem('分类', catLabelOf(n))}
-          ${metaItem('类型', KIND_LABEL[n.kind] || '文档')}
-          ${metaLink(n.source_url)}
-          ${metaItem('字数', fmtNum(words))}
-          ${metaItem('阅读', `${mins} 分钟`)}
-          ${metaItem('更新', dateShort(n.updated_at))}
-        </div>
-
         <article class="md" id="noteArticle">${md(n.content)}</article>
-        ${noteLinksHTML(n)}
       </div>
+
+      <aside class="read-side" id="readSide">
+        ${noteLinksHTML(n)}
+        ${sideSecHTML('tag', '标签', n)}
+        ${sideSecHTML('cat', '分类', n)}
+        <div class="side-block">
+          ${sideRow('类型', esc(KIND_LABEL[n.kind] || '文档'))}
+          ${sideLinkRow(n.source_url)}
+          ${sideRow('字数', fmtNum(words))}
+          ${sideRow('阅读', `${mins} 分钟`)}
+          ${sideRow('更新', dateShort(n.updated_at), dateFull(n.updated_at))}
+        </div>
+      </aside>
     </div>
   </div>`;
 }
@@ -822,7 +1055,6 @@ function buildToc() {
   const heads = [...art.querySelectorAll('h1, h2, h3, h4')].filter((h) => h.textContent.trim());
   if (heads.length < 2) {
     toc.hidden = true;
-    root.classList.remove('with-toc');
     return;
   }
 
@@ -848,7 +1080,6 @@ function buildToc() {
       .join('');
 
   toc.hidden = false;
-  root.classList.add('with-toc');
   updateTocActive();
 }
 
@@ -1129,6 +1360,7 @@ function goList() {
   state.route = 'list';
   state.currentId = null;
   state.draft = null;
+  sidePick = null;
   renderRoute();
 }
 
@@ -1137,6 +1369,7 @@ function openNote(id) {
   state.route = 'detail';
   state.currentId = id;
   state.draft = null;
+  sidePick = null;
   renderRoute();
 }
 
@@ -1155,6 +1388,7 @@ function startEdit() {
   state.draft = { ...n, tags: [...(n.tags || [])], category_ids: [...catIdsOf(n)] };
   state.route = 'edit';
   state.tab = 'write';
+  sidePick = null;
   renderRoute();
   setTimeout(() => $('#noteTitle')?.focus(), 60);
 }
@@ -2230,6 +2464,52 @@ function bindEvents() {
       return;
     }
 
+    // 右侧信息栏：标签 / 分类就地增删（只动这两个字段，不进编辑器）
+    if (state.route === 'detail' && state.currentId) {
+      const fold = e.target.closest('[data-sec-fold]');
+      if (fold) {
+        toggleSideFold(fold.dataset.secFold);
+        return;
+      }
+
+      const addChip = e.target.closest('[data-chip-add]');
+      if (addChip) {
+        toggleSidePick(addChip.dataset.chipAdd);
+        return;
+      }
+
+      const tagOff = e.target.closest('[data-tag-off]');
+      if (tagOff) {
+        removeTagFromNote(state.currentId, tagOff.dataset.tagOff);
+        return;
+      }
+
+      const tagOn = e.target.closest('[data-tag-on]');
+      if (tagOn) {
+        addTagToNote(state.currentId, tagOn.dataset.tagOn);
+        return;
+      }
+
+      const tagNew = e.target.closest('[data-tag-new]');
+      if (tagNew) {
+        const input = document.querySelector('.side-pick:not([hidden]) .side-pick-input');
+        createTagOnNote(state.currentId, input ? input.value : '');
+        return;
+      }
+
+      const catOff = e.target.closest('[data-cat-off]');
+      if (catOff) {
+        removeCatFromNote(state.currentId, catOff.dataset.catOff);
+        return;
+      }
+
+      const catOn = e.target.closest('[data-cat-on]');
+      if (catOn) {
+        addCatToNote(state.currentId, catOn.dataset.catOn);
+        return;
+      }
+    }
+
     // 分类 / 类型 / 状态下拉：选项与触发器
     const opt = e.target.closest('[data-opt]');
     if (opt) {
@@ -2304,6 +2584,8 @@ function bindEvents() {
     if (!(t instanceof Element) || !document.contains(t)) return;
     if (t.closest('.multi')) return;
     closeAllDd();
+    // 右侧栏的加标签 / 加分类面板同理：点到面板和「＋」以外就收起
+    if (sidePick && !t.closest('.side-pick') && !t.closest('[data-chip-add]')) closeSidePick();
   });
   $('#content').addEventListener('scroll', closeAllDd, { passive: true });
   window.addEventListener('resize', closeAllDd);
@@ -2327,6 +2609,10 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
+      if (sidePick) {
+        closeSidePick();
+        return;
+      }
       if (DD_KEYS.some((k) => ddWrap(k)?.dataset.open === 'true')) {
         closeAllDd();
         return;
