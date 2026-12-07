@@ -247,8 +247,9 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 - `note_links`（2.0）：按笔记 ID 的有向关联，`UNIQUE(source, target, relation_type)`，`CHECK` 禁自关联；反向关系通过查 `target_note_id` 得到，不重复存两行
 - `note_link_refs`（2.0）：正文里出现过的 `[[标题]]` 扫描结果，`resolved_note_id` 为空即「失效引用」
 - `notes_fts`（2.0）：FTS5 独立索引表（`note_id/title/body/tags/cats/body_plain`，unicode61），正文写入前做 CJK 逐字切分；`body_plain` 用来生成摘要片段
+- `relation_types`（2.1）：关联类型（key / label / reverse_label / builtin / sort），内置 6 种先播种，用户可在「关联笔记 → 管理」里自行增删
 
-以上结构定义在 `migrations/0001_init.sql`（初始迁移），多分类在 `migrations/0003_note_categories.sql`，2.0 的搜索与关联在 `migrations/0004_search_and_links.sql`（全部 `IF NOT EXISTS`，可重复执行），索引一并建在迁移里。
+以上结构定义在 `migrations/0001_init.sql`（初始迁移），多分类在 `migrations/0003_note_categories.sql`，2.0 的搜索与关联在 `migrations/0004_search_and_links.sql`，关联类型表在 `migrations/0005_relation_types.sql`（全部 `IF NOT EXISTS` / `INSERT OR IGNORE`，可重复执行），索引一并建在迁移里。
 
 ## 接口一览
 
@@ -284,6 +285,9 @@ GET    /api/search             q / category / tag / type / status / pinned / has
 GET    /api/notes/:id/links    出边 / 入边 / 失效引用
 POST   /api/links              { source, target, relation, label }
 DELETE /api/links              ?source=&target=&relation=
+GET    /api/relation-types      关联类型（带 used 计数）
+POST   /api/relation-types      { label, reverse_label } 新增自定义类型
+DELETE /api/relation-types/:key 删除（`related` 禁删；被关联使用中的会返回 in_use）
 GET    /api/graph              ?id=&depth=1|2&limit=
 GET    /api/stats              知识库统计
 GET    /api/insights           ?kind=orphans|broken|duplicates|all

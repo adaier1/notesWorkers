@@ -13,7 +13,6 @@ import {
   SEARCH_SORTS,
 } from './search.js';
 import {
-  RELATION_TYPES,
   getNoteLinks,
   linkNotes,
   unlinkNotes,
@@ -30,6 +29,9 @@ import {
   notesUsingCategory,
   linkCountsFor,
   parseRefs,
+  listRelationTypes,
+  createRelationType,
+  deleteRelationType,
 } from './links.js';
 
 const enc = new TextEncoder();
@@ -406,6 +408,20 @@ async function handleApi(request, env, url) {
     if (method === 'DELETE') return handleLinkDelete(env, url);
   }
 
+  /* 关联类型：用户可自己加/删（'related' 是默认类型，禁删） */
+  if (resource === 'relation-types') {
+    if (method === 'GET' && !id) return json({ types: await listRelationTypes(env) });
+    if (method === 'POST' && !id) {
+      const body = await request.json().catch(() => ({}));
+      const res = await createRelationType(env, { label: body.label, reverse_label: body.reverse_label });
+      return res.error ? json(res, 400) : json(res, 201);
+    }
+    if (method === 'DELETE' && (id || url.searchParams.get('key'))) {
+      const res = await deleteRelationType(env, id || url.searchParams.get('key'));
+      return res.error ? json(res, res.error === 'not_found' ? 404 : 400) : json(res);
+    }
+  }
+
   if (resource === 'admin') {
     if (id === 'reindex' && method === 'POST') return handleReindex(env, url);
     if (id === 'links' && method === 'POST') return handleRebuildLinks(env, url);
@@ -584,6 +600,7 @@ async function handleBootstrap(env, url) {
     categories: categories.results || [],
     tags: tags.results || [],
     notes: (notes.results || []).map((n) => withCats(n, catMap)),
+    relation_types: await listRelationTypes(env),
     lean,
   });
 }
@@ -1381,7 +1398,7 @@ const MCP_TOOLS = [
     name: 'link_notes',
     title: '建立关联',
     description:
-      '在两篇笔记之间建立一条有向关联（按 id，稳定不丢）。relation_type：related 相关 / references 引用 / parent 上级主题 / child 子主题 / derived_from 来源于 / supplements 补充说明。同一对笔记同一类型重复调用不会产生重复记录。',
+      '在两篇笔记之间建立一条有向关联（按 id，稳定不丢）。relation_type：related 相关 / references 引用 / parent 上级主题 / child 子主题 / derived_from 来源于 / supplements 补充说明；用户在界面上自定义的类型也可直接用它的 key。同一对笔记同一类型重复调用不会产生重复记录。',
     inputSchema: {
       type: 'object',
       properties: {

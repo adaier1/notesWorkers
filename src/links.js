@@ -29,6 +29,87 @@ export const RELATION_META = {
   supplements: { label: '补充说明', bidirectional: false, reverse: 'supplemented_by' },
 };
 
+/* 关联类型已改成可维护的表（relation_types，见 migrations/0005）。
+   下面这份内置清单只在「迁移还没跑」的库上兜底，保证老库不至于 500。 */
+const DEFAULT_RELATION_TYPES = [
+  { key: 'related', label: '相关', reverse_key: '', reverse_label: '相关', builtin: 1, sort: 0 },
+  { key: 'references', label: '引用', reverse_key: 'referenced_by', reverse_label: '被引用', builtin: 1, sort: 1 },
+  { key: 'parent', label: '上级主题', reverse_key: 'child', reverse_label: '子主题', builtin: 1, sort: 2 },
+  { key: 'child', label: '子主题', reverse_key: 'parent', reverse_label: '上级主题', builtin: 1, sort: 3 },
+  { key: 'derived_from', label: '来源于', reverse_key: 'derived', reverse_label: '衍生出', builtin: 1, sort: 4 },
+  { key: 'supplements', label: '补充说明', reverse_key: 'supplemented_by', reverse_label: '被补充', builtin: 1, sort: 5 },
+];
+
+/**
+ * 取全部关联类型（带「被多少条关联使用」的计数）。
+ * 表不存在时退回内置清单，避免升级过程中接口报错。
+ */
+export async function listRelationTypes(env) {
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT t.key, t.label, t.reverse_key, t.reverse_label, t.builtin, t.sort,
+              (SELECT COUNT(*) FROM note_links l WHERE l.relation_type = t.key) AS used
+         FROM relation_types t
+        ORDER BY t.sort ASC, t.created_at ASC`,
+    ).all();
+    if (results && results.length) return results;
+  } catch (e) {
+    console.warn('[relation types] 表不可用，退回内置类型：', e && e.message);
+  }
+  return DEFAULT_RELATION_TYPES.map((t) => ({ ...t, used: 0 }));
+}
+
+export async function createRelationType(env, { label, reverse_label } = {}) {
+  const name = String(label || '').trim().slice(0, 12);
+  if (!name) return { error: 'label_required', message: '类型名称不能为空' };
+  const types = await listRelationTypes(env);
+  if (types.some((t) => t.label === name)) return { error: 'duplicate_label', message: `已经有一个叫「${name}」的类型` };
+
+  const key = `t_${crypto.randomUUID().replace(/-/g, '').slice(0, 8)}`;
+  const rev = String(reverse_label || '').trim().slice(0, 12) || name;
+  const sort = types.reduce((m, t) => Math.max(m, Number(t.sort) || 0), -1) + 1;
+  try {
+    await env.DB.prepare(
+      `INSERT INTO relation_types (key, label, reverse_key, reverse_label, builtin, sort, created_at)
+       VALUES (?, ?, '', ?, 0, ?, ?)`,
+    )
+      .bind(key, name, rev, sort, new Date().toISOString())
+      .run();
+  } catch (e) {
+    console.error('[create relation type]', e && e.message);
+    return { error: 'unavailable', message: '关联类型表不可用，请先执行数据库迁移' };
+  }
+  const row = await env.DB.prepare('SELECT * FROM relation_types WHERE key = ?').bind(key).first();
+  return { type: row };
+}
+
+export async function deleteRelationType(env, key) {
+  const k = String(key || '').trim();
+  if (!k) return { error: 'missing_key', message: '缺少类型 key' };
+  if (k === 'related') return { error: 'protected', message: '「相关」是默认类型，不能删除' };
+
+  let row = null;
+  try {
+    row = await env.DB.prepare('SELECT * FROM relation_types WHERE key = ?').bind(k).first();
+  } catch (e) {
+    return { error: 'unavailable', message: '关联类型表不可用，请先执行数据库迁移' };
+  }
+  if (!row) return { error: 'not_found', message: '这个类型已经不存在了' };
+
+  const used = await env.DB.prepare('SELECT COUNT(*) AS n FROM note_links WHERE relation_type = ?').bind(k).first();
+  const n = Number(used?.n || 0);
+  if (n > 0) {
+    return {
+      error: 'in_use',
+      count: n,
+      message: `还有 ${n} 条关联在用「${row.label}」，先把它改成别的类型，再回来删。`,
+    };
+  }
+  await env.DB.prepare('DELETE FROM relation_types WHERE key = ?').bind(k).run();
+  return { ok: true, key: k };
+}
+
+
 const ID_REF_RE = /\[\[id[:：]\s*([0-9a-fA-F-]{8,40})\]\]/g;
 /* 兼容早期 agent 的写法：正文里用「（id `uuid`）」标注关联（没有写成 [[标题]]）。
    前端一直能识别它，服务端也必须认，否则升级后这些老笔记的关联会「消失」。 */
@@ -156,7 +237,10 @@ export async function syncNoteLinks(env, noteId) {
 
 /** 手动关联 / Agent 关联：校验两端存在、禁自关联、按 (source,target,type) 幂等 */
 export async function linkNotes(env, { source, target, relation = 'related', label = '' }) {
-  const rel = RELATION_TYPES.includes(relation) ? relation : 'related';
+  const types = await listRelationTypes(env);
+  const allowed = new Set(types.map((t) => t.key));
+  const asked = String(relation || '').trim();
+  const rel = allowed.has(asked) ? asked : 'related';
   const src = String(source || '').trim();
   const dst = String(target || '').trim();
   if (!src || !dst) return { error: 'missing_ids', message: 'source 与 target 都必填' };
@@ -183,7 +267,7 @@ export async function unlinkNotes(env, { source, target, relation }) {
   const src = String(source || '').trim();
   const dst = String(target || '').trim();
   if (!src || !dst) return { error: 'missing_ids', message: 'source 与 target 都必填' };
-  const rel = relation && RELATION_TYPES.includes(relation) ? relation : null;
+  const rel = relation ? String(relation).trim() : null;
   const sql = rel
     ? 'DELETE FROM note_links WHERE source_note_id = ? AND target_note_id = ? AND relation_type = ?'
     : 'DELETE FROM note_links WHERE source_note_id = ? AND target_note_id = ?';
@@ -241,11 +325,13 @@ async function noteBriefs(env, ids) {
 
 /** 一篇笔记的全部关联：out 出边、back 入边、refs 未解析引用 */
 export async function getNoteLinks(env, noteId) {
-  const [{ results: outs }, { results: ins }, { results: refsRaw }] = await Promise.all([
+  const [{ results: outs }, { results: ins }, { results: refsRaw }, types] = await Promise.all([
     env.DB.prepare('SELECT * FROM note_links WHERE source_note_id = ? ORDER BY relation_type, created_at').bind(noteId).all(),
     env.DB.prepare('SELECT * FROM note_links WHERE target_note_id = ? ORDER BY relation_type, created_at').bind(noteId).all(),
     env.DB.prepare('SELECT raw_title, resolved_note_id FROM note_link_refs WHERE source_note_id = ?').bind(noteId).all(),
+    listRelationTypes(env),
   ]);
+  const typeMap = new Map((types || []).map((t) => [t.key, t]));
 
   const briefs = await noteBriefs(
     env,
@@ -259,7 +345,7 @@ export async function getNoteLinks(env, noteId) {
       note_id: otherId,
       note: n,
       relation: row.relation_type,
-      relation_label: RELATION_META[row.relation_type]?.label || row.relation_type,
+      relation_label: typeMap.get(row.relation_type)?.label || RELATION_META[row.relation_type]?.label || row.relation_type,
       origin: row.origin,
       label: row.label || '',
       direction,
@@ -271,8 +357,9 @@ export async function getNoteLinks(env, noteId) {
   const back = (ins || []).map((r) => {
     const item = shape(r, r.source_note_id, 'in');
     const meta = RELATION_META[r.relation_type];
-    item.reverse_relation = meta?.reverse || r.relation_type;
-    item.reverse_label = RELATION_META[item.reverse_relation]?.label || item.reverse_relation;
+    const t = typeMap.get(r.relation_type);
+    item.reverse_relation = t?.reverse_key || meta?.reverse || r.relation_type;
+    item.reverse_label = t?.reverse_label || RELATION_META[item.reverse_relation]?.label || item.reverse_relation;
     return item;
   });
 

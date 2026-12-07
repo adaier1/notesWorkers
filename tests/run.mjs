@@ -160,7 +160,7 @@ try {
   } catch {
     migRows = {};
   }
-  check('迁移全部应用（0001-0004）', Number(migRows.c) >= 4 && /0004/.test(String(migRows.last)), JSON.stringify(migRows));
+  check('迁移全部应用（0001-0005）', Number(migRows.c) >= 5 && /0005/.test(String(migRows.last)), JSON.stringify(migRows));
 
   /* -------------------------------- 搜索 -------------------------------- */
   section('全文搜索');
@@ -278,6 +278,38 @@ try {
 
   const unl = await req(`/api/links?source=${nRel.id}&target=${nOrphan.id}&relation=supplements`, { method: 'DELETE' });
   check('删除关联成功', unl.status === 200 && Number(unl.data.removed) === 1);
+
+  /* ------------------------------ 关联类型 ------------------------------ */
+  section('关联类型（可增删）');
+  const rt0 = await req('/api/relation-types');
+  check('内置类型齐全', ['related', 'references', 'parent', 'child', 'derived_from', 'supplements'].every((k) => rt0.data.types.some((t) => t.key === k)));
+  check('类型带使用计数', Number(rt0.data.types.find((t) => t.key === 'related').used) >= 0);
+
+  const rtAdd = await req('/api/relation-types', { method: 'POST', body: JSON.stringify({ label: '对比', reverse_label: '被对比' }) });
+  const rtKey = rtAdd.data.type && rtAdd.data.type.key;
+  check('新增自定义类型', rtAdd.status === 201 && /^t_/.test(rtKey || ''), JSON.stringify(rtAdd.data));
+
+  const rtDup = await req('/api/relation-types', { method: 'POST', body: JSON.stringify({ label: '对比' }) });
+  check('同名类型被拒绝', rtDup.status === 400 && rtDup.data.error === 'duplicate_label');
+
+  const cusLink = await req('/api/links', { method: 'POST', body: JSON.stringify({ source: nRel.id, target: nOrphan.id, relation: rtKey }) });
+  check('可用自定义类型建关联', cusLink.status === 201);
+  const cusLinks = await req(`/api/notes/${nRel.id}/links`);
+  const cusEdge = cusLinks.data.out.find((o) => o.note_id === nOrphan.id && o.relation === rtKey);
+  check('自定义类型的展示名来自表', cusEdge && cusEdge.relation_label === '对比', JSON.stringify(cusEdge));
+
+  const rtDelUsed = await req(`/api/relation-types/${encodeURIComponent(rtKey)}`, { method: 'DELETE' });
+  check('使用中的类型不能删', rtDelUsed.status === 400 && rtDelUsed.data.error === 'in_use' && rtDelUsed.data.count === 1);
+
+  await req(`/api/links?source=${nRel.id}&target=${nOrphan.id}&relation=${encodeURIComponent(rtKey)}`, { method: 'DELETE' });
+  const rtDel = await req(`/api/relation-types/${encodeURIComponent(rtKey)}`, { method: 'DELETE' });
+  check('空闲后可以删掉自定义类型', rtDel.status === 200);
+
+  const rtDelRelated = await req('/api/relation-types/related', { method: 'DELETE' });
+  check('默认类型 related 不能删', rtDelRelated.status === 400 && rtDelRelated.data.error === 'protected');
+
+  const bootRt = await req('/api/bootstrap?lean=1');
+  check('bootstrap 带出关联类型', Array.isArray(bootRt.data.relation_types) && bootRt.data.relation_types.length >= 6);
 
   /* ------------------------------ 兼容性 ------------------------------ */
   section('兼容性');

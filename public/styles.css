@@ -2421,6 +2421,66 @@ mark {
 }
 .rel-chip:hover { border-color: var(--muted-2); }
 .rel-chip.is-on { background: var(--ink); border-color: var(--ink); color: #fff; }
+.rel-manage {
+  height: 26px;
+  margin-left: 2px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 13px;
+  background: none;
+  color: var(--muted-2);
+  font-size: calc(11px * var(--fs));
+  cursor: pointer;
+  transition: 0.12s;
+}
+.rel-manage:hover { background: var(--soft); color: var(--ink); }
+
+/* 关联类型管理（加在通用弹框里） */
+.rt-manage { padding: 6px 0 2px; }
+.rt-add { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto; gap: 6px; }
+.rt-add input {
+  height: 32px;
+  min-width: 0;
+  padding: 0 9px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  outline: none;
+  background: var(--surface);
+  color: var(--ink);
+  font-size: calc(12px * var(--fs));
+}
+.rt-add input:focus { border-color: #c3c9d6; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.07); }
+.rt-list { display: flex; flex-direction: column; gap: 2px; margin-top: 10px; max-height: 280px; overflow-y: auto; }
+.rt-row { display: flex; align-items: center; gap: 8px; padding: 7px 8px; border-radius: 8px; }
+.rt-row:hover { background: var(--soft); }
+.rt-row-main { flex: 1 1 auto; min-width: 0; }
+.rt-row-line { display: flex; align-items: center; gap: 6px; }
+.rt-row-name { font-size: calc(12.5px * var(--fs)); color: var(--ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt-row-rev { margin-top: 2px; font-size: calc(10px * var(--fs)); color: var(--muted-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rt-badge {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border-radius: 4px;
+  background: var(--soft);
+  color: var(--muted-2);
+  font-size: calc(9.5px * var(--fs));
+}
+.rt-row-used { margin-left: auto; flex: 0 0 auto; font-size: calc(10px * var(--fs)); color: var(--muted-2); font-variant-numeric: tabular-nums; }
+.rt-row-del {
+  flex: 0 0 auto;
+  height: 24px;
+  padding: 0 8px;
+  border: 1px solid var(--line-2);
+  border-radius: 6px;
+  background: var(--surface);
+  color: var(--muted);
+  font-size: calc(10.5px * var(--fs));
+  cursor: pointer;
+  transition: 0.12s;
+}
+.rt-row-del:hover { color: var(--danger); border-color: #f0c9cf; }
+.rt-row-del[disabled] { opacity: 0.4; cursor: default; }
+.rt-row-del[disabled]:hover { color: var(--muted); border-color: var(--line-2); }
 
 /* 可勾选的关联行：左侧 ✓ 表示已关联，再点一次取消 */
 .link-pick-toggle {

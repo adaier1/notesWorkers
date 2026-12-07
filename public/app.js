@@ -75,6 +75,7 @@ const state = {
   categories: [],
   tags: [],
   notes: [],
+  relationTypes: [],
   view: localStorage.getItem('notes.view') || 'triple',
   sort: 'mix',
   nav: { type: 'all', id: null },
@@ -193,6 +194,7 @@ async function loadData({ silent = false } = {}) {
   state.groups = data.groups || [];
   state.categories = data.categories || [];
   state.tags = data.tags || [];
+  state.relationTypes = data.relation_types || DEFAULT_REL_TYPES;
   state.notes = (data.notes || []).map((n) => ({ ...n, tags: n.tags || [] }));
   invalidateLinkIndex();
   lastLoadAt = Date.now();
@@ -401,9 +403,9 @@ function closeAppModal(result) {
   const m = $('#appModal');
   if (!m || m.hidden) return;
   m.hidden = true;
-  // 上层的「编辑导航」弹框还开着时，保持 body 不滚动
-  const nav = $('#navModal');
-  if (!nav || nav.hidden) document.body.classList.remove('modal-open');
+  // 下面还压着别的弹框（如「关联笔记」）时，保持 body 不滚动
+  const stillOpen = [...document.querySelectorAll('.modal')].some((el) => el !== m && !el.hidden);
+  if (!stillOpen) document.body.classList.remove('modal-open');
   appModalRead = null;
   const resolve = appModalResolve;
   appModalResolve = null;
@@ -2793,6 +2795,10 @@ function bindEvents() {
         renderLinkModal($('#linkPickSearch')?.value || '');
         return;
       }
+      if (e.target.closest('[data-rel-manage]')) {
+        openRelTypeManager();
+        return;
+      }
       const rel = e.target.closest('[data-rel]');
       if (rel) {
         linkRel = rel.dataset.rel;
@@ -3072,14 +3078,22 @@ function bindEvents() {
 }
 
 /* --------------------------- 手动关联 / 知识图谱 --------------------------- */
-const REL_PICK = [
-  ['related', '相关'],
-  ['references', '引用'],
-  ['parent', '上级主题'],
-  ['child', '子主题'],
-  ['derived_from', '来源于'],
-  ['supplements', '补充说明'],
+/* 关联类型来自服务端 relation_types 表，用户可增删；这份只在迁移没跑时兜底 */
+const DEFAULT_REL_TYPES = [
+  { key: 'related', label: '相关', reverse_label: '相关', builtin: 1 },
+  { key: 'references', label: '引用', reverse_label: '被引用', builtin: 1 },
+  { key: 'parent', label: '上级主题', reverse_label: '子主题', builtin: 1 },
+  { key: 'child', label: '子主题', reverse_label: '上级主题', builtin: 1 },
+  { key: 'derived_from', label: '来源于', reverse_label: '衍生出', builtin: 1 },
+  { key: 'supplements', label: '补充说明', reverse_label: '被补充', builtin: 1 },
 ];
+function relTypes() {
+  const list = (state.relationTypes || []).filter(Boolean);
+  return list.length ? list : DEFAULT_REL_TYPES;
+}
+function relLabel(key) {
+  return relTypes().find((t) => t.key === key)?.label || key;
+}
 
 let linkRel = 'related';
 let linkCat = 'all'; // 'all' | 'none'（未分类） | 分类 id
@@ -3146,9 +3160,19 @@ function renderLinkModal(keyword) {
   const note = currentNote();
   if (!note) return;
   const relBox = $('#relPicker');
+  const types = relTypes();
+  if (!types.some((t) => t.key === linkRel)) linkRel = types[0].key;
   relBox.innerHTML =
     '<span class="rel-label">关联类型</span>' +
-    REL_PICK.map(([k, l]) => `<button type="button" class="rel-chip ${linkRel === k ? 'is-on' : ''}" data-rel="${k}">${l}</button>`).join('');
+    types
+      .map(
+        (t) =>
+          `<button type="button" class="rel-chip ${linkRel === t.key ? 'is-on' : ''}" data-rel="${esc(t.key)}" title="${
+            t.reverse_label && t.reverse_label !== t.label ? `被关联时显示「${esc(t.reverse_label)}」` : '双向显示同名'
+          }">${esc(t.label)}</button>`,
+      )
+      .join('') +
+    '<button type="button" class="rel-manage" data-rel-manage="1" title="自定义关联类型">管理</button>';
 
   const list = $('#linkPickList2');
   const kw = String(keyword || '').trim().toLowerCase();
@@ -3202,6 +3226,112 @@ function renderLinkModal(keyword) {
     : `<div class="link-pick-empty">${
         kw ? `没有匹配「${esc(kw)}」的笔记` : linkCat === 'all' ? '没有可关联的笔记' : '这个分类里还没有可以关联的笔记'
       }</div>`;
+}
+
+/* 关联类型管理：列表 + 新增 + 删除（被使用中的不让删） */
+async function reloadRelationTypes() {
+  try {
+    const d = await api('/relation-types');
+    state.relationTypes = d.types || [];
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+function openRelTypeManager() {
+  // 使用计数要现取：刚建的关联会让「未使用」变成「N 条在用」
+  return (async () => {
+    await reloadRelationTypes();
+    const body = $('#linkModal');
+    if (body && !body.hidden) renderLinkModal($('#linkPickSearch')?.value || '');
+    showRelTypeModal();
+  })();
+}
+
+function showRelTypeModal() {
+  const rowsHTML = () =>
+    relTypes()
+      .map((t) => {
+        const used = Number(t.used || 0);
+        const canDel = t.key !== 'related' && !used;
+        const tip = t.key === 'related' ? '默认类型，不能删除' : used ? `还有 ${used} 条关联在用` : '删除这个类型';
+        return `<div class="rt-row">
+          <div class="rt-row-main">
+            <div class="rt-row-line">
+              <span class="rt-row-name">${esc(t.label)}</span>
+              ${t.builtin ? '<span class="rt-badge">内置</span>' : ''}
+            </div>
+            ${t.reverse_label && t.reverse_label !== t.label ? `<div class="rt-row-rev">被关联时叫「${esc(t.reverse_label)}」</div>` : ''}
+          </div>
+          <span class="rt-row-used">${used ? `${used} 条在用` : '未使用'}</span>
+          <button type="button" class="rt-row-del" data-rt-del="${esc(t.key)}" ${canDel ? '' : 'disabled'} title="${esc(tip)}">删除</button>
+        </div>`;
+      })
+      .join('') || '<div class="link-pick-empty">还没有任何类型</div>';
+
+  openAppModal({
+    title: '关联类型',
+    desc: '可以加自己常用的类型。「相关」是默认类型不能删；正在被关联使用的类型也删不掉，先把它改成别的类型。',
+    contentHTML: `<div class="rt-manage">
+      <div class="rt-add">
+        <input id="rtLabel" type="text" maxlength="12" placeholder="新类型名称，如「对比」" />
+        <input id="rtReverse" type="text" maxlength="12" placeholder="被关联时叫法（可留空）" />
+        <button class="btn-dark sm" id="rtAddBtn" type="button">添加</button>
+      </div>
+      <div class="rt-list" id="rtList">${rowsHTML()}</div>
+    </div>`,
+    hint: '改完立刻生效，已经建好的关联不受影响',
+    okText: '完成',
+    cancelText: '',
+    onMount: () => {
+      const paint = () => {
+        const box = $('#rtList');
+        if (box) box.innerHTML = rowsHTML();
+      };
+      const addOne = async () => {
+        const label = $('#rtLabel')?.value.trim();
+        const reverse = $('#rtReverse')?.value.trim();
+        if (!label) {
+          toast('先给新类型起个名字', true);
+          $('#rtLabel')?.focus();
+          return;
+        }
+        try {
+          await api('/relation-types', { method: 'POST', body: { label, reverse_label: reverse } });
+          await reloadRelationTypes();
+          paint();
+          if ($('#rtLabel')) $('#rtLabel').value = '';
+          if ($('#rtReverse')) $('#rtReverse').value = '';
+          toast(`已添加「${label}」`);
+          renderLinkModal($('#linkPickSearch')?.value || '');
+        } catch (e) {
+          if (e.message !== 'unauthorized') toast(e.message, true);
+        }
+      };
+      $('#rtAddBtn')?.addEventListener('click', addOne);
+      $('#rtLabel')?.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          addOne();
+        }
+      });
+      $('#rtList')?.addEventListener('click', async (e) => {
+        const del = e.target.closest('[data-rt-del]');
+        if (!del || del.disabled) return;
+        const name = del.closest('.rt-row')?.querySelector('.rt-row-name')?.textContent || '这个类型';
+        try {
+          await api(`/relation-types/${encodeURIComponent(del.dataset.rtDel)}`, { method: 'DELETE' });
+          await reloadRelationTypes();
+          paint();
+          toast(`已删除「${name}」`);
+          renderLinkModal($('#linkPickSearch')?.value || '');
+        } catch (err) {
+          if (err.message !== 'unauthorized') toast(err.message, true);
+        }
+      });
+      setTimeout(() => $('#rtLabel')?.focus(), 40);
+    },
+  });
 }
 
 async function createLink(targetId) {
@@ -3347,17 +3477,20 @@ function drawGraph() {
     })
     .join('');
 
+  const relsInGraph = [...new Set(data.edges.map((e) => e.relation))];
   svg.innerHTML = `
     <g class="gedges">${edgeSvg}</g>
     <g class="gnodes">${nodeSvg}</g>
     <g class="glegend">
-      ${REL_PICK.map(
-        ([k, l]) =>
-          `<g transform="translate(16,${16 + REL_PICK.findIndex((x) => x[0] === k) * 16})">
-             <line x1="0" y1="5" x2="18" y2="5" stroke="${REL_STROKE[k] || '#ccc'}" stroke-width="2"/>
-             <text x="24" y="9">${l}</text>
+      ${relsInGraph
+        .map(
+          (k, i) =>
+            `<g transform="translate(16,${16 + i * 16})">
+             <line x1="0" y1="5" x2="18" y2="5" stroke="${REL_STROKE[k] || '#c3c8d2'}" stroke-width="2"/>
+             <text x="24" y="9">${esc(relLabel(k))}</text>
            </g>`,
-      ).join('')}
+        )
+        .join('')}
     </g>`;
 
   $('#graphHint').textContent = `节点 ${data.nodes.length} 个 · 关系 ${data.edges.length} 条${data.truncated ? ' · 已达上限' : ''}`;
@@ -3380,7 +3513,7 @@ function renderGraphSide() {
           const other = data.nodes.find((n) => n.id === (e.source === node.id ? e.target : e.source));
           const dir = e.source === node.id ? '→' : '←';
           return `<div class="gs-link">${dir} ${esc(other?.title || '（未知）')}<em>${esc(
-            (REL_PICK.find(([k]) => k === e.relation) || [, e.relation])[1],
+            relLabel(e.relation),
           )}</em></div>`;
         })
         .join('') || '<div class="gs-empty">这条笔记还没有关联</div>'}

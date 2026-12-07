@@ -112,7 +112,7 @@
 { "source": "笔记A id", "target": "笔记B id", "relation": "related", "label": "" }
 ```
 
-- `relation` 取 `related | references | parent | child | derived_from | supplements`，默认 `related`。
+- `relation` 取 `relation_types` 表里的 key（内置：`related | references | parent | child | derived_from | supplements`），默认 `related`。
 - 也接受 `source_note_id / target_note_id / relation_type`。
 - 幂等：同一 `(source,target,relation)` 重复调用只更新 `label`。
 - 400：`missing_ids` / `self_link` / `source_not_found` / `target_not_found`。
@@ -121,6 +121,21 @@
 
 - `relation` 可省略（删两者之间所有类型）。
 - 返回 `{ ok: true, removed: n }`。
+
+## 4.1 关联类型 `GET|POST|DELETE /api/relation-types`（新增，2.1）
+
+类型存在 `relation_types` 表（见 `migrations/0005`），前端「管理」按钮直接调它。
+
+```json
+// GET  → { types: [{ key, label, reverse_key, reverse_label, builtin, sort, used }] }
+// POST { "label": "对比", "reverse_label": "被对比" } → 201 { type: {...} }
+// DELETE /api/relation-types/t_2f276583 → { ok: true, key }
+```
+
+- `used`：还有多少条 `note_links` 在用它。
+- `reverse_label`：被关联时显示的名字，留空则与 `label` 同名。
+- 400：`label_required` / `duplicate_label`；`related` 是默认类型，删它会返回 `protected`；
+  类型仍被关联使用时返回 `in_use` 和 `count`，需先把那些关联改成别的类型。
 
 ## 5. 图谱 `GET /api/graph?id=&depth=&limit=`（新增）
 
