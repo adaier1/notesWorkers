@@ -1264,8 +1264,6 @@ async function createTagOnNote(id, name) {
 }
 
 function readHTML(n) {
-  const cats = catsOf(n);
-  const cat = cats[0] || null;
   const words = n.word_count || 0;
   const mins = Math.max(1, Math.round(words / 320));
   const chips = [
@@ -1289,7 +1287,6 @@ function readHTML(n) {
 
       <div class="read-main">
         <div class="detail-head">
-          <div class="detail-ico">${ICONS[cat?.icon] || ICONS.file}</div>
           <div class="detail-titles">
             <h1>${esc(n.title || '无标题笔记')}</h1>
           </div>
@@ -1409,7 +1406,6 @@ function editorHTML(d) {
         <button class="${state.tab === 'preview' ? 'is-active' : ''}" data-act="tab" data-tab="preview">预览</button>
       </div>
       <div class="ed-bar-right">
-        <button class="ed-link-btn" data-act="linkref" title="插入 [[笔记标题]] 关联另一篇笔记">${ICON_LINK}<span>关联笔记</span></button>
         <span class="ed-count" id="edCount"></span>
       </div>
     </div>
@@ -1985,78 +1981,6 @@ function noteLinksHTML(n) {
               : '')
       }
     </section>`;
-}
-
-/* 把 [[标题]] 插到正文光标处 */
-function insertNoteRef(note) {
-  if (!note) return;
-  const ta = $('#noteContent');
-  if (!ta) return;
-  const ref = `[[${note.title || '无标题笔记'}]]`;
-  const start = typeof ta.selectionStart === 'number' ? ta.selectionStart : ta.value.length;
-  const end = typeof ta.selectionEnd === 'number' ? ta.selectionEnd : start;
-  const before = ta.value.slice(0, start);
-  const after = ta.value.slice(end);
-  const lead = before && !/[\s\n]$/.test(before) ? ' ' : '';
-  ta.value = before + lead + ref + after;
-  const pos = start + lead.length + ref.length;
-  ta.setSelectionRange(pos, pos);
-  ta.focus();
-  updateCount();
-}
-
-function openLinkPicker() {
-  if (!state.draft) return;
-  const selfId = state.draft.id;
-
-  const renderList = (q) => {
-    const box = $('#linkPickList');
-    if (!box) return;
-    const kw = String(q || '').trim().toLowerCase();
-    const list = state.notes
-      .filter((n) => n.id !== selfId)
-      .filter((n) => !kw || `${n.title} ${n.excerpt || ''}`.toLowerCase().includes(kw))
-      .slice(0, 80);
-    box.innerHTML = list.length
-      ? list
-          .map(
-            (n) => `<button type="button" class="link-pick-item" data-pick-note="${n.id}">
-              <span class="link-pick-title">${esc(n.title || '无标题笔记')}</span>
-              <span class="link-pick-sub">${esc(catLabelOf(n))} · ${esc(dateShort(n.updated_at))}</span>
-            </button>`,
-          )
-          .join('')
-      : '<p class="link-pick-empty">没有匹配的笔记</p>';
-  };
-
-  openAppModal({
-    title: '关联笔记',
-    desc: '插入 [[笔记标题]]，阅读页会自动列出双向关联',
-    contentHTML: `<div class="link-picker">
-        <input id="linkPickSearch" type="text" placeholder="搜索标题或摘要…" autocomplete="off" spellcheck="false" />
-        <div class="link-pick-list" id="linkPickList"></div>
-      </div>`,
-    hint: '点一条笔记插入到正文光标处',
-    okText: '关闭',
-    cancelText: '',
-    onMount: () => {
-      renderList('');
-      const s = $('#linkPickSearch');
-      if (s) {
-        s.focus();
-        s.addEventListener('input', () => renderList(s.value));
-      }
-      const box = $('#linkPickList');
-      if (box) {
-        box.addEventListener('click', (e) => {
-          const item = e.target.closest('[data-pick-note]');
-          if (item) closeAppModal(item.dataset.pickNote);
-        });
-      }
-    },
-  }).then((id) => {
-    if (typeof id === 'string' && id) insertNoteRef(noteById(id));
-  });
 }
 
 /* ------------------------------ 迷你 Markdown ----------------------------- */
@@ -2995,7 +2919,6 @@ function bindEvents() {
     else if (act === 'save') saveNote();
     else if (act === 'delete') deleteNote();
     else if (act === 'tab') switchTab(btn.dataset.tab);
-    else if (act === 'linkref') openLinkPicker();
     else if (act === 'graph') openGraphModal(state.currentId);
     else if (act === 'pick-link') openLinkModal();
     else if (act === 'pin') {

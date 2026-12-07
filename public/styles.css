@@ -1050,19 +1050,6 @@ input, select, textarea { font-family: inherit; }
 
 .detail-head { display: flex; gap: 16px; align-items: flex-start; }
 
-.detail-ico {
-  width: 64px;
-  height: 64px;
-  flex: 0 0 64px;
-  border-radius: 16px;
-  background: var(--soft);
-  border: 1px solid #f0f1f5;
-  display: grid;
-  place-items: center;
-  color: #5a6272;
-}
-.detail-ico svg { width: 28px; height: 28px; }
-
 .detail-titles { min-width: 0; padding-top: 2px; }
 .detail-titles h1 {
   margin: 0;
@@ -1776,25 +1763,8 @@ input, select, textarea { font-family: inherit; }
 }
 .ed-count { font-size: calc(10.5px * var(--fs)); color: var(--muted-2); padding-bottom: 9px; }
 
-/* 编辑栏右侧：关联笔记按钮 + 字数 */
+/* 编辑栏右侧：字数 */
 .ed-bar-right { display: flex; align-items: center; gap: 12px; }
-.ed-link-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  height: 26px;
-  margin-bottom: 6px;
-  padding: 0 10px;
-  border: 1px solid var(--line-2);
-  border-radius: 7px;
-  background: var(--surface);
-  color: var(--ink-2);
-  font-size: calc(11px * var(--fs));
-  cursor: pointer;
-  transition: 0.14s;
-}
-.ed-link-btn:hover { border-color: #c9ced9; background: var(--soft); color: var(--ink); }
-.ed-link-btn svg { width: 13px; height: 13px; }
 
 #noteContent {
   width: 100%;
@@ -2304,8 +2274,6 @@ body.modal-open .content { overflow: hidden; }
   .row { flex-direction: column; align-items: stretch; gap: 8px; }
   .row-control { flex: 1 1 auto; }
   .detail-titles h1 { font-size: calc(20px * var(--fs)); }
-  .detail-ico { width: 52px; height: 52px; flex: 0 0 52px; border-radius: 13px; }
-  .detail-ico svg { width: 24px; height: 24px; }
   #noteContent, .preview { min-height: 360px; }
 }
 
