@@ -60,11 +60,14 @@
           <strong id="crumb">全部笔记</strong>
         </div>
 
-        <label class="search">
-          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" /><path d="M13.5 13.5 17 17" /></svg>
-          <input id="search" type="search" placeholder="搜索笔记…" />
-          <kbd>⌘K</kbd>
-        </label>
+        <form class="search" id="searchForm" role="search">
+          <label class="search-field" for="search">
+            <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" /><path d="M13.5 13.5 17 17" /></svg>
+            <input id="search" type="search" placeholder="搜索标题、正文、摘要…" autocomplete="off" />
+            <kbd>⌘K</kbd>
+          </label>
+          <button class="search-go" type="submit">搜索</button>
+        </form>
 
         <div class="top-actions">
           <button class="icon-btn" id="logoutBtn" title="退出登录">

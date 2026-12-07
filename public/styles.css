@@ -499,12 +499,15 @@ input, select, textarea { font-family: inherit; }
   flex-direction: column;
 }
 
+/* 顶栏三栏：面包屑贴左、搜索框居中、右侧操作贴右。
+   两翼都 1fr，中间列才会真正落在顶栏中线。 */
 .topbar {
   flex: 0 0 56px;
   height: 56px;
-  display: flex;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 520px) minmax(0, 1fr);
   align-items: center;
-  gap: 12px;
+  gap: 16px;
   padding: 0 20px;
   border-bottom: 1px solid var(--line);
 }
@@ -516,8 +519,7 @@ input, select, textarea { font-family: inherit; }
   font-size: calc(12px * var(--fs));
   color: var(--muted);
   min-width: 0;
-  flex: 0 1 auto;
-  max-width: 46%;
+  max-width: 100%;
 }
 .crumbs span { white-space: nowrap; }
 .crumbs em { font-style: normal; color: #c6cad2; }
@@ -530,24 +532,46 @@ input, select, textarea { font-family: inherit; }
   text-overflow: ellipsis;
 }
 
+/* 药丸形搜索框：左图标 + 输入 + ⌘K 提示 + 右侧「搜索」按钮 */
 .search {
-  margin-left: auto;
+  justify-self: center;
   display: flex;
   align-items: center;
-  gap: 7px;
-  width: 240px;
-  height: 32px;
-  padding: 0 9px;
-  border: 1px solid transparent;
-  border-radius: 8px;
-  background: var(--soft);
-  transition: 0.14s;
+  gap: 6px;
+  width: 100%;
+  height: calc(38px * var(--fs));
+  padding: 0 5px 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+  transition: border-color 0.14s, box-shadow 0.14s;
 }
-.search:focus-within { background: #fff; border-color: var(--line-2); }
-.search svg { width: 14px; height: 14px; fill: none; stroke: #9aa0aa; stroke-width: 1.7; flex: 0 0 14px; }
-.search input {
-  flex: 1;
+.search:focus-within {
+  border-color: #d6dae2;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 0 0 3px rgba(37, 99, 235, 0.08);
+}
+.search-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
   min-width: 0;
+  height: 100%;
+  cursor: text;
+}
+.search-field svg {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 15px;
+  fill: none;
+  stroke: #9aa0aa;
+  stroke-width: 1.7;
+}
+.search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
   border: 0;
   outline: none;
   background: transparent;
@@ -555,18 +579,37 @@ input, select, textarea { font-family: inherit; }
   color: var(--ink);
 }
 .search input::placeholder { color: var(--muted-2); }
+.search input::-webkit-search-cancel-button { -webkit-appearance: none; }
 .search kbd {
+  flex: 0 0 auto;
+  margin-right: 2px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--soft-2);
   font-family: inherit;
   font-size: calc(10px * var(--fs));
+  line-height: calc(16px * var(--fs));
   color: var(--muted-2);
-  background: #fff;
-  border: 1px solid var(--line);
-  border-radius: 4px;
-  padding: 0 4px;
-  line-height: calc(15px * var(--fs));
 }
+/* 搜索按钮：形状跟参考图一致（胶囊），颜色沿用本站深色主按钮 */
+.search-go {
+  flex: 0 0 auto;
+  height: calc(28px * var(--fs));
+  padding: 0 16px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--ink);
+  color: #fff;
+  font-size: calc(11.5px * var(--fs));
+  letter-spacing: 0.02em;
+  cursor: pointer;
+  transition: background 0.14s;
+}
+.search-go:hover { background: #000; }
+.search-go:active { transform: translateY(0.5px); }
 
-.top-actions { display: flex; align-items: center; gap: 8px; }
+.top-actions { display: flex; align-items: center; gap: 8px; justify-self: end; }
 
 .icon-btn {
   width: 32px;
@@ -2158,7 +2201,7 @@ body.modal-open .content { overflow: hidden; }
 
 @media (max-width: 1240px) {
   .grid.view-triple { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .search { width: 200px; }
+  .topbar { grid-template-columns: minmax(0, 1fr) minmax(0, 400px) minmax(0, 1fr); }
 }
 
 @media (max-width: 900px) {
@@ -2177,8 +2220,10 @@ body.modal-open .content { overflow: hidden; }
   }
   .side-scroll { max-height: 220px; }
   .side-actions { margin-top: 8px; }
-  .topbar { flex-wrap: wrap; height: auto; padding: 10px 14px; gap: 10px; }
-  .search { order: 3; width: 100%; margin-left: 0; }
+  .topbar { display: flex; flex-wrap: wrap; height: auto; padding: 10px 14px; gap: 10px; }
+  .search { order: 3; width: 100%; }
+  .crumbs { flex: 1 1 auto; }
+  .search kbd { display: none; }
   .content { padding: 16px 14px 0; }
   .grid.view-triple, .grid.view-grid { grid-template-columns: 1fr; }
   .view-list .note-card { grid-template-columns: 1fr; }

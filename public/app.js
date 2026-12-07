@@ -2754,8 +2754,18 @@ function bindEvents() {
     });
   }
 
-  // 搜索
+  // 搜索：输入即时过滤（防抖 260ms），回车 / 点「搜索」立刻查
   let searchTimer = null;
+  const searchNow = () => {
+    state.q = $('#search').value;
+    if (state.route !== 'list') {
+      state.route = 'list';
+      state.currentId = null;
+      state.draft = null;
+      renderRoute();
+    }
+    return runSearch({ reset: true });
+  };
   $('#search').addEventListener('input', (e) => {
     state.q = e.target.value;
     if (state.route !== 'list') {
@@ -2766,6 +2776,11 @@ function bindEvents() {
     }
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => runSearch({ reset: true }), 260);
+  });
+  $('#searchForm')?.addEventListener('submit', (e) => {
+    e.preventDefault();
+    clearTimeout(searchTimer);
+    searchNow();
   });
 
   // 手动关联弹窗
