@@ -768,19 +768,6 @@ input, select, textarea { font-family: inherit; }
 
 .card-top { display: flex; gap: 9px; align-items: flex-start; }
 
-.card-ico {
-  width: 30px;
-  height: 30px;
-  flex: 0 0 30px;
-  border-radius: 8px;
-  display: grid;
-  place-items: center;
-  background: var(--soft);
-  color: #5a6272;
-  border: 1px solid #f0f1f5;
-}
-.card-ico svg { width: 15px; height: 15px; }
-
 .card-heading { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 5px; }
 
 .card-heading h3 {

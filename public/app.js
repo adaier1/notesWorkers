@@ -738,7 +738,6 @@ function searchCard(r) {
   const mins = Math.max(1, Math.round(words / 320));
   return `<article class="note-card search-card" data-note="${r.id}">
     <div class="card-top">
-      <div class="card-ico" style="--hue:262">${ICONS.file}</div>
       <div class="card-heading">
         <h3 title="${esc(r.title)}">${hl(r.title || '无标题笔记', r.matched)}</h3>
         <div class="card-chips">
@@ -813,15 +812,12 @@ function catChips(n) {
 
 function noteCard(n) {
   const cats = catsOf(n);
-  const cat = cats[0] || null;
-  const hue = cat ? ICON_HUE[cat.icon] ?? 262 : 220;
   const tags = (n.tags || []).map(tagById).filter(Boolean);
   const words = n.word_count || 0;
   const mins = Math.max(1, Math.round(words / 320));
 
   return `<article class="note-card" data-note="${n.id}">
     <div class="card-top">
-      <div class="card-ico" style="--hue:${hue}">${ICONS[cat?.icon] || ICONS.file}</div>
       <div class="card-heading">
         <h3 title="${esc(n.title)}">${esc(n.title || '无标题笔记')}</h3>
         <div class="card-chips">
