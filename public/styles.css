@@ -2006,7 +2006,8 @@ input, select, textarea { font-family: inherit; }
 .modal-card.sm { width: min(420px, 100%); }
 
 /* 关联笔记：比默认弹框大一圈，左侧分类当「文件夹」，一屏看更多候选 */
-.modal-card.link-modal-card { width: min(1120px, 100%); max-height: min(88vh, 1120px); }
+/* 高度固定：切分类时只换列表内容，弹框不会忽大忽小 */
+.modal-card.link-modal-card { width: min(1120px, 100%); height: min(86vh, 1080px); max-height: 92vh; }
 .modal-card.link-modal-card .modal-body.link-body { padding: 0; display: flex; overflow: hidden; }
 .link-split { flex: 1; min-height: 0; min-width: 0; display: flex; }
 .link-folders {
