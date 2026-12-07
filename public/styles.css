@@ -2346,8 +2346,38 @@ mark {
 }
 .rel-chip:hover { border-color: var(--muted-2); }
 .rel-chip.is-on { background: var(--ink); border-color: var(--ink); color: #fff; }
-.link-pick-item[disabled] { opacity: 0.45; cursor: default; }
-.link-pick-row { display: contents; }
+
+/* 可勾选的关联行：左侧 ✓ 表示已关联，再点一次取消 */
+.link-pick-toggle {
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+}
+.link-pick-toggle.is-on { background: var(--active); }
+.link-pick-toggle.is-on:hover { background: #e2e7f9; }
+.link-pick-tick {
+  flex: 0 0 13px;
+  width: 13px;
+  display: grid;
+  place-items: center;
+  color: var(--link);
+  opacity: 0;
+  transition: 0.12s;
+}
+.link-pick-toggle.is-on .link-pick-tick { opacity: 1; }
+.link-pick-tick svg { width: 12px; height: 12px; }
+.link-pick-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.link-pick-text .link-pick-title,
+.link-pick-text .link-pick-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.link-pick-act {
+  flex: 0 0 auto;
+  font-size: calc(10px * var(--fs));
+  color: var(--muted-2);
+  opacity: 0;
+  transition: 0.12s;
+}
+.link-pick-toggle:hover .link-pick-act { opacity: 1; }
+.link-pick-act.is-static { opacity: 1; font-style: italic; }
 
 /* ============================ 2.0 · 知识图谱 ============================ */
 .modal-card.wide { width: min(1000px, 96vw); }

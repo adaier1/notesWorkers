@@ -2793,8 +2793,8 @@ function bindEvents() {
         renderLinkModal($('#linkPickSearch')?.value || '');
         return;
       }
-      const pick = e.target.closest('[data-pick-note2]');
-      if (pick) createLink(pick.dataset.pickNote2);
+      const pick = e.target.closest('[data-toggle-link]');
+      if (pick) toggleLink(pick.dataset.toggleLink);
     });
     $('#linkPickSearch')?.addEventListener('input', (e) => renderLinkModal(e.target.value));
   }
@@ -3077,7 +3077,7 @@ const REL_PICK = [
 
 let linkRel = 'related';
 
-function openLinkModal() {
+async function openLinkModal() {
   const note = currentNote();
   if (!note) return;
   linkRel = 'related';
@@ -3085,6 +3085,17 @@ function openLinkModal() {
   document.body.classList.add('modal-open');
   renderLinkModal('');
   setTimeout(() => $('#linkPickSearch')?.focus(), 60);
+
+  /* 关联可能被 Agent / 另一个标签页改过，开窗时对一次，免得勾选状态是旧的 */
+  try {
+    const fresh = await api(`/notes/${encodeURIComponent(note.id)}/links`);
+    if (state.note && state.note.id === note.id) {
+      state.note.links = fresh;
+      if (!$('#linkModal').hidden) renderLinkModal($('#linkPickSearch')?.value || '');
+    }
+  } catch (e) {
+    if (e.message !== 'unauthorized') console.error('[link refresh]', e.message);
+  }
 }
 
 function closeLinkModal() {
@@ -3107,19 +3118,37 @@ function renderLinkModal(keyword) {
     .filter((n) => !kw || `${n.title} ${n.excerpt || ''}`.toLowerCase().includes(kw))
     .slice(0, 40);
 
-  const existing = new Set(((note.links && note.links.out) || []).map((l) => l.note_id));
+  /* 出边按目标归组：手动关联可以取消，正文里的 [[标题]] 会随正文重建，不能单独删 */
+  const edges = new Map();
+  ((note.links && note.links.out) || []).forEach((l) => {
+    if (!l || !l.note_id) return;
+    const rec = edges.get(l.note_id) || { manual: [], wikilink: [] };
+    (l.origin === 'wikilink' ? rec.wikilink : rec.manual).push(l);
+    edges.set(l.note_id, rec);
+  });
+
   list.innerHTML = others.length
     ? others
-        .map(
-          (n) => `<div class="link-pick-row">
-            <button type="button" class="link-pick-item" data-pick-note2="${n.id}" ${existing.has(n.id) ? 'disabled' : ''}>
+        .map((n) => {
+          const rec = edges.get(n.id);
+          const on = !!rec;
+          const manual = rec ? rec.manual : [];
+          const onlyRef = on && !manual.length;
+          const tip = on
+            ? onlyRef
+              ? '这条关联来自正文里的 [[标题]]，删掉引用才会取消'
+              : '再点一次取消关联'
+            : '点击建立关联';
+          return `<button type="button" class="link-pick-item link-pick-toggle ${on ? 'is-on' : ''}"
+            data-toggle-link="${n.id}" aria-pressed="${on ? 'true' : 'false'}" title="${esc(tip)}">
+            <span class="link-pick-tick" aria-hidden="true">${ICONS.check}</span>
+            <span class="link-pick-text">
               <span class="link-pick-title">${esc(n.title || '无标题笔记')}</span>
-              <span class="link-pick-sub">${esc(catLabelOf(n))} · ${esc(dateShort(n.updated_at))}${
-                existing.has(n.id) ? ' · 已关联' : ''
-              }</span>
-            </button>
-          </div>`,
-        )
+              <span class="link-pick-sub">${esc(catLabelOf(n))} · ${esc(dateShort(n.updated_at))}</span>
+            </span>
+            <span class="link-pick-act ${onlyRef ? 'is-static' : ''}">${on ? (onlyRef ? '正文引用' : '取消') : '关联'}</span>
+          </button>`;
+        })
         .join('')
     : '<div class="link-pick-empty">没有匹配的笔记</div>';
 }
@@ -3133,6 +3162,33 @@ async function createLink(targetId) {
       body: { source: note.id, target: targetId, relation: linkRel },
     });
     toast('已建立关联');
+    await loadNote(note.id);
+    renderLinkModal($('#linkPickSearch')?.value || '');
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+/* 点已关联的那条：取消手动关联；纯正文引用只提示，不删 */
+async function toggleLink(targetId) {
+  const note = currentNote();
+  if (!note || !targetId) return;
+  const edges = ((note.links && note.links.out) || []).filter((l) => l && l.note_id === targetId);
+  if (!edges.length) return createLink(targetId);
+  const manual = edges.filter((l) => l.origin !== 'wikilink');
+  const keptRef = edges.length > manual.length;
+  if (!manual.length) {
+    toast('这条关联来自正文里的 [[标题]]，删掉引用才会取消');
+    return;
+  }
+  try {
+    const rels = [...new Set(manual.map((l) => l.relation).filter(Boolean))];
+    for (const rel of rels.length ? rels : ['']) {
+      const qs = new URLSearchParams({ source: note.id, target: targetId });
+      if (rel) qs.set('relation', rel);
+      await api(`/links?${qs}`, { method: 'DELETE' });
+    }
+    toast(keptRef ? '已取消手动关联，正文引用仍在' : '已取消关联');
     await loadNote(note.id);
     renderLinkModal($('#linkPickSearch')?.value || '');
   } catch (e) {
