@@ -2034,6 +2034,13 @@ input, select, textarea { font-family: inherit; }
 #appModal { z-index: 110; }
 #appModal > .modal-mask { background: rgba(16, 24, 40, 0.22); }
 .modal-card.sm { width: min(420px, 100%); }
+
+/* 关联笔记：比默认弹框大一圈，一屏能看更多候选；条目少时不会撑出空白 */
+.modal-card.link-modal-card { width: min(880px, 96vw); max-height: min(88vh, 1120px); }
+.modal-card.link-modal-card .modal-body { display: flex; flex-direction: column; overflow: hidden; }
+.modal-card.link-modal-card .rel-picker { flex: 0 0 auto; }
+.modal-card.link-modal-card .link-picker { flex: 1; min-height: 0; }
+.modal-card.link-modal-card .link-pick-list { flex: 1; min-height: 0; max-height: none; }
 .app-modal-btns { display: flex; align-items: center; gap: 8px; }
 .modal-foot .btn-ghost { height: 32px; padding: 0 14px; font-size: calc(12px * var(--fs)); }
 .btn-dark.is-danger { background: var(--danger); }
