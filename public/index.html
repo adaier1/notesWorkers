@@ -272,18 +272,23 @@
       <div class="modal-head">
         <div class="modal-titles">
           <h2 id="linkModalTitle">关联笔记</h2>
-          <p>选一篇笔记建立关联；已关联的前面带勾，再点一次就取消。</p>
+          <p>左侧按分类挑，右边点笔记建立关联；已关联的前面带勾，再点一次取消。</p>
         </div>
         <button class="modal-x" data-link-close title="关闭">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
         </button>
       </div>
 
-      <div class="modal-body">
-        <div class="rel-picker" id="relPicker"></div>
-        <div class="link-picker">
-          <input id="linkPickSearch" type="text" placeholder="搜索笔记标题或摘要…" autocomplete="off" />
-          <div class="link-pick-list" id="linkPickList2"></div>
+      <div class="modal-body link-body">
+        <div class="link-split">
+          <nav class="link-folders" id="linkFolders" aria-label="按分类筛选"></nav>
+          <div class="link-main">
+            <div class="rel-picker" id="relPicker"></div>
+            <div class="link-picker">
+              <input id="linkPickSearch" type="text" placeholder="搜索笔记标题或摘要…" autocomplete="off" />
+              <div class="link-pick-list" id="linkPickList2"></div>
+            </div>
+          </div>
         </div>
       </div>
 

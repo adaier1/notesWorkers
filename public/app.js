@@ -2787,6 +2787,12 @@ function bindEvents() {
         closeLinkModal();
         return;
       }
+      const catBtn = e.target.closest('[data-link-cat]');
+      if (catBtn) {
+        linkCat = catBtn.dataset.linkCat;
+        renderLinkModal($('#linkPickSearch')?.value || '');
+        return;
+      }
       const rel = e.target.closest('[data-rel]');
       if (rel) {
         linkRel = rel.dataset.rel;
@@ -3076,11 +3082,13 @@ const REL_PICK = [
 ];
 
 let linkRel = 'related';
+let linkCat = 'all'; // 'all' | 'none'（未分类） | 分类 id
 
 async function openLinkModal() {
   const note = currentNote();
   if (!note) return;
   linkRel = 'related';
+  linkCat = 'all';
   $('#linkModal').hidden = false;
   document.body.classList.add('modal-open');
   renderLinkModal('');
@@ -3103,6 +3111,37 @@ function closeLinkModal() {
   document.body.classList.remove('modal-open');
 }
 
+/* 左侧「文件夹」列：按分类快速缩小候选范围 */
+function renderLinkFolders(pool) {
+  const box = $('#linkFolders');
+  if (!box) return;
+  const uncat = pool.filter((n) => !catIdsOf(n).length).length;
+  const rows = [
+    { key: 'all', name: '全部笔记', icon: ICONS.layers, count: pool.length },
+    ...(uncat ? [{ key: 'none', name: '未分类', icon: ICONS.file, count: uncat }] : []),
+    ...state.categories
+      .map((c) => ({
+        key: c.id,
+        name: c.name,
+        icon: ICONS[c.icon] || ICONS.folder,
+        count: pool.filter((n) => catIdsOf(n).includes(c.id)).length,
+      }))
+      .filter((r) => r.count > 0),
+  ];
+  // 当前选中的分类没笔记了（被删/被改名）就退回「全部」
+  if (linkCat !== 'all' && !rows.some((r) => r.key === linkCat)) linkCat = 'all';
+
+  box.innerHTML = rows
+    .map(
+      (r) => `<button type="button" class="fold-row ${linkCat === r.key ? 'is-on' : ''}" data-link-cat="${esc(r.key)}" title="${esc(r.name)}">
+        <span class="fold-ico" aria-hidden="true">${r.icon}</span>
+        <span class="fold-name">${esc(r.name)}</span>
+        <span class="fold-num">${r.count}</span>
+      </button>`,
+    )
+    .join('');
+}
+
 function renderLinkModal(keyword) {
   const note = currentNote();
   if (!note) return;
@@ -3113,10 +3152,20 @@ function renderLinkModal(keyword) {
 
   const list = $('#linkPickList2');
   const kw = String(keyword || '').trim().toLowerCase();
-  const others = state.notes
-    .filter((n) => n.id !== note.id)
+  const pool = state.notes.filter((n) => n.id !== note.id);
+  renderLinkFolders(pool);
+
+  const inCat = (n) =>
+    linkCat === 'all'
+      ? true
+      : linkCat === 'none'
+        ? !catIdsOf(n).length
+        : catIdsOf(n).includes(linkCat);
+
+  const others = pool
+    .filter(inCat)
     .filter((n) => !kw || `${n.title} ${n.excerpt || ''}`.toLowerCase().includes(kw))
-    .slice(0, 40);
+    .slice(0, 60);
 
   /* 出边按目标归组：手动关联可以取消，正文里的 [[标题]] 会随正文重建，不能单独删 */
   const edges = new Map();
@@ -3150,7 +3199,9 @@ function renderLinkModal(keyword) {
           </button>`;
         })
         .join('')
-    : '<div class="link-pick-empty">没有匹配的笔记</div>';
+    : `<div class="link-pick-empty">${
+        kw ? `没有匹配「${esc(kw)}」的笔记` : linkCat === 'all' ? '没有可关联的笔记' : '这个分类里还没有可以关联的笔记'
+      }</div>`;
 }
 
 async function createLink(targetId) {
