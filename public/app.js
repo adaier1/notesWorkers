@@ -1005,7 +1005,18 @@ function sideChipsHTML(kind, n) {
   return (chips || '<span class="side-chip-empty">未分类</span>') + addBtn;
 }
 
-/* 小面板里的候选列表：已挂上的不再列；标签还可以直接拿输入框里的字新建 */
+/* 一行候选：左边勾选位（未选中留空占位，保证名字左对齐）+ 名字 + 右侧数量 */
+function sidePickRow({ attr, id, label, count, on, isNew }) {
+  const cls = ['side-pick-item', on ? 'is-on' : '', isNew ? 'new' : ''].filter(Boolean).join(' ');
+  const data = isNew ? attr : `${attr}="${id}"`;
+  return `<button type="button" class="${cls}" ${data} role="option" aria-selected="${on ? 'true' : 'false'}">
+      <span class="sp-check" aria-hidden="true">${isNew ? '＋' : '✓'}</span>
+      <span class="sp-name">${label}</span>
+      ${count == null ? '' : `<span class="sp-count">${count}</span>`}
+    </button>`;
+}
+
+/* 小面板里的候选列表：全部列出，已挂上的打勾（再点一次取消）；标签还能拿输入框里的字新建 */
 function sidePickListHTML(kind, q) {
   const note = noteById(state.currentId);
   if (!note) return '';
@@ -1015,22 +1026,35 @@ function sidePickListHTML(kind, q) {
 
   if (kind === 'tag') {
     const chosen = note.tags || [];
-    const items = state.tags.filter((t) => !chosen.includes(t.id) && hit(t.name));
+    const items = state.tags.filter((t) => hit(t.name));
     const exact = state.tags.some((t) => String(t.name).trim().toLowerCase() === ql);
-    const parts = [];
+    const parts = items.map((t) => {
+      const count = state.notes.filter((n) => (n.tags || []).includes(t.id)).length;
+      return sidePickRow({
+        attr: 'data-tag-on',
+        id: t.id,
+        label: `#${esc(t.name)}`,
+        count,
+        on: chosen.includes(t.id),
+      });
+    });
+    // 「新建」放最后：输入 py 时回车先落到已有的 #Python，而不是造一个同名新标签
     if (text && !exact) {
-      parts.push(`<button class="side-pick-item new" data-tag-new="1">＋ 新建「${esc(text)}」</button>`);
+      parts.push(sidePickRow({ attr: 'data-tag-new="1"', label: `新建「${esc(text)}」`, isNew: true }));
     }
-    items.forEach((t) => parts.push(`<button class="side-pick-item" data-tag-on="${t.id}">#${esc(t.name)}</button>`));
-    if (!parts.length) parts.push('<div class="side-pick-empty">没有可加的标签</div>');
+    if (!parts.length) parts.push('<div class="side-pick-empty">还没有标签，输入名字即可新建</div>');
     return parts.join('');
   }
 
   const chosen = catIdsOf(note);
-  const items = state.categories.filter((c) => !chosen.includes(c.id) && hit(c.name));
-  return items.length
-    ? items.map((c) => `<button class="side-pick-item" data-cat-on="${c.id}">${esc(c.name)}</button>`).join('')
-    : '<div class="side-pick-empty">没有可加的分类，可在「编辑导航」里新建</div>';
+  const items = state.categories.filter((c) => hit(c.name));
+  if (!items.length) return '<div class="side-pick-empty">还没有分类，可在「编辑导航」里新建</div>';
+  return items
+    .map((c) => {
+      const count = state.notes.filter((n) => catIdsOf(n).includes(c.id)).length;
+      return sidePickRow({ attr: 'data-cat-on', id: c.id, label: esc(c.name), count, on: chosen.includes(c.id) });
+    })
+    .join('');
 }
 
 function sidePickHTML(kind) {
@@ -1039,7 +1063,12 @@ function sidePickHTML(kind) {
   return `<div class="side-pick"${open ? '' : ' hidden'}>
       <input class="side-pick-input" type="text" spellcheck="false" autocomplete="off"
         placeholder="${kind === 'tag' ? '搜索或新建标签…' : '搜索分类…'}" value="${esc(q)}" />
-      <div class="side-pick-list">${open ? sidePickListHTML(kind, q) : ''}</div>
+      <div class="side-pick-list" role="listbox" aria-multiselectable="true">${open ? sidePickListHTML(kind, q) : ''}</div>
+      <div class="side-pick-foot">
+        <span>移动 <kbd>↑</kbd><kbd>↓</kbd></span>
+        <span>选中 <kbd>↵</kbd></span>
+        <span>关闭 <kbd>ESC</kbd></span>
+      </div>
     </div>`;
 }
 
@@ -1070,17 +1099,50 @@ function rerenderDetail() {
   if (box) box.scrollTop = sc;
 }
 
+/* 面板里的候选行：键盘高亮走 sidePick.idx，回车选它，↑↓ 循环移动 */
+function pickRows() {
+  const list = document.querySelector('.side-pick:not([hidden]) .side-pick-list');
+  return list ? Array.from(list.querySelectorAll('.side-pick-item')) : [];
+}
+
+function syncPickActive(scrollToIt = false) {
+  const rows = pickRows();
+  if (!rows.length || !sidePick) return;
+  const idx = Math.max(0, Math.min(Number(sidePick.idx) || 0, rows.length - 1));
+  sidePick.idx = idx;
+  rows.forEach((el, i) => el.classList.toggle('is-active', i === idx));
+  if (scrollToIt) rows[idx].scrollIntoView({ block: 'nearest' });
+}
+
 /* 小面板里的输入框每次重画都是新节点，绑事件放在渲染之后 */
 function bindSidePick() {
-  const input = document.querySelector('.side-pick:not([hidden]) .side-pick-input');
-  if (!input) return;
+  const panel = document.querySelector('.side-pick:not([hidden])');
+  if (!panel) return;
+  const input = panel.querySelector('.side-pick-input');
+  const list = panel.querySelector('.side-pick-list');
+  if (!input || !list) return;
+
   input.addEventListener('input', () => {
     if (!sidePick) return;
     sidePick.q = input.value;
-    const list = input.parentElement.querySelector('.side-pick-list');
-    if (list) list.innerHTML = sidePickListHTML(sidePick.kind, input.value);
+    sidePick.idx = 0;
+    list.innerHTML = sidePickListHTML(sidePick.kind, input.value);
+    syncPickActive();
   });
+
+  // 鼠标划过哪一行，键盘高亮就跟到哪一行，回车才不会选错
+  list.addEventListener('mouseover', (e) => {
+    const row = e.target.closest('.side-pick-item');
+    if (!row || !sidePick) return;
+    const idx = pickRows().indexOf(row);
+    if (idx >= 0 && idx !== sidePick.idx) {
+      sidePick.idx = idx;
+      syncPickActive();
+    }
+  });
+
   input.addEventListener('keydown', (e) => {
+    if (!sidePick) return;
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
@@ -1088,14 +1150,25 @@ function bindSidePick() {
       rerenderDetail();
       return;
     }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const rows = pickRows();
+      if (!rows.length) return;
+      const step = e.key === 'ArrowDown' ? 1 : -1;
+      sidePick.idx = ((Number(sidePick.idx) || 0) + step + rows.length) % rows.length;
+      syncPickActive(true);
+      return;
+    }
     if (e.key === 'Enter') {
       e.preventDefault();
-      const first = input.parentElement.querySelector('.side-pick-list .side-pick-item');
-      if (first) first.click();
+      const rows = pickRows();
+      const row = rows[sidePick.idx] || rows[0];
+      if (row) row.click();
     }
   });
   input.focus();
   input.setSelectionRange(input.value.length, input.value.length);
+  syncPickActive();
 }
 
 function closeSidePick() {
@@ -1128,7 +1201,7 @@ function toggleSidePick(kind) {
     rerenderDetail();
     return;
   }
-  sidePick = { kind, q: '' };
+  sidePick = { kind, q: '', idx: 0 };
   if (sideFold[kind]) {
     sideFold[kind] = false;
     saveSideFold();
@@ -1136,11 +1209,12 @@ function toggleSidePick(kind) {
   rerenderDetail();
 }
 
-/* 改标签 / 分类都只 PATCH 这两个字段，服务端其余字段原样保留 */
-async function patchNoteFields(id, patch, okMsg) {
+/* 改标签 / 分类都只 PATCH 这两个字段，服务端其余字段原样保留。
+   keepPick：面板开着时连续勾选，别每次点完就关掉 */
+async function patchNoteFields(id, patch, okMsg, { keepPick = false } = {}) {
   try {
     await api(`/notes/${id}`, { method: 'PATCH', body: patch });
-    sidePick = null;
+    if (!keepPick) sidePick = null;
     await loadData({ silent: true });
     if (okMsg) toast(okMsg);
   } catch (e) {
@@ -1148,32 +1222,34 @@ async function patchNoteFields(id, patch, okMsg) {
   }
 }
 
-function addTagToNote(id, tagId) {
+/* 列表里点一下就是开关：没挂上就挂上，挂上了就摘掉 */
+function toggleTagOnNote(id, tagId) {
   const note = noteById(id);
   if (!note) return;
-  const tags = [...(note.tags || [])];
-  if (!tags.includes(tagId)) tags.push(tagId);
-  return patchNoteFields(id, { tags }, '已添加标签');
+  const has = (note.tags || []).includes(tagId);
+  const tags = has ? (note.tags || []).filter((t) => t !== tagId) : [...(note.tags || []), tagId];
+  return patchNoteFields(id, { tags }, has ? '已移除标签' : '已添加标签', { keepPick: true });
+}
+
+function toggleCatOnNote(id, catId) {
+  const note = noteById(id);
+  if (!note) return;
+  const ids = catIdsOf(note);
+  const has = ids.includes(catId);
+  const next = has ? ids.filter((c) => c !== catId) : [...ids, catId];
+  return patchNoteFields(id, { category_ids: next }, has ? '已移除分类' : '已添加分类', { keepPick: true });
 }
 
 function removeTagFromNote(id, tagId) {
   const note = noteById(id);
   if (!note) return;
-  return patchNoteFields(id, { tags: (note.tags || []).filter((t) => t !== tagId) }, '已移除标签');
-}
-
-function addCatToNote(id, catId) {
-  const note = noteById(id);
-  if (!note) return;
-  const ids = catIdsOf(note);
-  if (!ids.includes(catId)) ids.push(catId);
-  return patchNoteFields(id, { category_ids: ids }, '已添加分类');
+  return patchNoteFields(id, { tags: (note.tags || []).filter((t) => t !== tagId) }, '已移除标签', { keepPick: !!sidePick });
 }
 
 function removeCatFromNote(id, catId) {
   const note = noteById(id);
   if (!note) return;
-  return patchNoteFields(id, { category_ids: catIdsOf(note).filter((c) => c !== catId) }, '已移除分类');
+  return patchNoteFields(id, { category_ids: catIdsOf(note).filter((c) => c !== catId) }, '已移除分类', { keepPick: !!sidePick });
 }
 
 async function createTagOnNote(id, name) {
@@ -1183,7 +1259,7 @@ async function createTagOnNote(id, name) {
     const { tag } = await api('/tags', { method: 'POST', body: { name: clean, hue: Math.floor(Math.random() * 360) } });
     state.tags.push(tag);
     const note = noteById(id);
-    await patchNoteFields(id, { tags: [...(note?.tags || []), tag.id] }, '已新建并添加标签');
+    await patchNoteFields(id, { tags: [...(note?.tags || []), tag.id] }, '已新建并添加标签', { keepPick: true });
   } catch (e) {
     if (e.message !== 'unauthorized') toast(e.message, true);
   }
@@ -2813,7 +2889,7 @@ function bindEvents() {
 
       const tagOn = e.target.closest('[data-tag-on]');
       if (tagOn) {
-        addTagToNote(state.currentId, tagOn.dataset.tagOn);
+        toggleTagOnNote(state.currentId, tagOn.dataset.tagOn);
         return;
       }
 
@@ -2832,7 +2908,7 @@ function bindEvents() {
 
       const catOn = e.target.closest('[data-cat-on]');
       if (catOn) {
-        addCatToNote(state.currentId, catOn.dataset.catOn);
+        toggleCatOnNote(state.currentId, catOn.dataset.catOn);
         return;
       }
     }

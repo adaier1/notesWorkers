@@ -1165,29 +1165,101 @@ input, select, textarea { font-family: inherit; }
 .side-pick-list {
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: calc(1px * var(--fs));
   margin-top: 6px;
-  max-height: 176px;
+  /* 正好 7 行（7×26 + 6×1 = 188），滚动时不会露出半截行 */
+  max-height: calc(188px * var(--fs));
   overflow-y: auto;
-  scrollbar-width: thin;
+  overscroll-behavior: contain;
 }
+/* 不用 scrollbar-width：标准属性会盖掉下面的 ::-webkit-scrollbar，
+   Windows 上会露出带箭头的粗滚动条，把数字挤得很难看 */
+.side-pick-list::-webkit-scrollbar { width: 6px; }
+.side-pick-list::-webkit-scrollbar-track { background: transparent; }
+.side-pick-list::-webkit-scrollbar-thumb { background: #dfe3ea; border-radius: 3px; }
+.side-pick-list::-webkit-scrollbar-thumb:hover { background: #cfd4de; }
+/* 关键：flex 列里被 max-height 限制时，子项默认 flex-shrink:1 会被压扁，
+   而 .side-pick-item 又是 overflow:hidden，自动最小高度变成 0，文字就被裁成半截。
+   所以每行必须 flex:0 0 auto + 明确行高。 */
 .side-pick-item {
-  padding: 5px 7px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  width: 100%;
+  min-height: calc(26px * var(--fs));
+  padding: 4px 7px;
   border: 0;
-  border-radius: 5px;
+  border-radius: 6px;
   background: none;
   font-size: calc(11.5px * var(--fs));
+  line-height: 1.5;
   color: var(--ink-2);
   text-align: left;
   cursor: pointer;
+  transition: background 0.12s, color 0.12s;
+}
+.side-pick-item:hover { background: var(--soft); color: var(--ink); }
+/* 键盘/鼠标当前指向的一行 */
+.side-pick-item.is-active { background: #eceef4; color: var(--ink); }
+/* 已经挂在这篇笔记上的：淡蓝底 + 勾 */
+.side-pick-item.is-on { background: var(--active); color: var(--ink); }
+.side-pick-item.is-on.is-active { background: #e2e7f9; }
+
+.sp-check {
+  flex: 0 0 12px;
+  width: 12px;
+  font-size: calc(10px * var(--fs));
+  line-height: 1;
+  text-align: center;
+  color: var(--link);
+  opacity: 0;
+}
+.side-pick-item.is-on .sp-check { opacity: 1; }
+.sp-name {
+  flex: 1 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  transition: 0.12s;
 }
-.side-pick-item:hover { background: var(--soft); color: var(--ink); }
+.side-pick-item.is-on .sp-name { font-weight: 500; }
+.sp-count {
+  flex: 0 0 auto;
+  padding-left: 6px;
+  font-size: calc(10px * var(--fs));
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+}
 .side-pick-item.new { color: var(--link); }
-.side-pick-empty { padding: 4px 7px; font-size: calc(11px * var(--fs)); color: var(--muted-2); }
+.side-pick-item.new .sp-check { opacity: 1; font-size: calc(11px * var(--fs)); }
+
+/* 面板底部按键提示，跟候选列表同一套灰阶，不抢视线 */
+.side-pick-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 7px;
+  padding: 6px 2px 0;
+  border-top: 1px solid var(--line);
+  font-size: calc(10px * var(--fs));
+  color: var(--muted-2);
+  user-select: none;
+}
+.side-pick-foot span { display: inline-flex; align-items: center; gap: 3px; }
+.side-pick-foot kbd {
+  min-width: 14px;
+  padding: 0 3px;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: var(--surface);
+  color: var(--muted);
+  font-family: inherit;
+  font-size: calc(9.5px * var(--fs));
+  line-height: 14px;
+  text-align: center;
+}
+.side-pick-empty { padding: 6px 7px; font-size: calc(11px * var(--fs)); color: var(--muted-2); }
 
 .side-row {
   display: flex;
