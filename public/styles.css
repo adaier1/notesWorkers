@@ -2009,6 +2009,64 @@ input, select, textarea { font-family: inherit; }
 /* 高度固定：切分类时只换列表内容，弹框不会忽大忽小 */
 .modal-card.link-modal-card { width: min(1120px, 100%); height: min(86vh, 1080px); max-height: 92vh; }
 .modal-card.link-modal-card .modal-body.link-body { padding: 0; display: flex; overflow: hidden; }
+
+/* 标签弹窗：尺寸与「关联笔记」弹窗保持一致 */
+.modal-card.tag-modal-card { width: min(1120px, 100%); height: min(86vh, 1080px); max-height: 92vh; }
+.modal-card.tag-modal-card .modal-body.tag-body { padding: 0; display: flex; overflow: hidden; }
+.tag-panel { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: 10px; padding: 14px 20px 16px; }
+.tag-search {
+  flex: 0 0 auto;
+  height: 34px;
+  padding: 0 10px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  outline: none;
+  font-size: calc(12px * var(--fs));
+  background: var(--surface);
+  color: var(--ink);
+}
+.tag-search:focus { border-color: #c3c9d6; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.07); }
+.tag-pick-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 2px 8px;
+  align-content: start;
+}
+.tag-pick-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+  transition: 0.12s;
+}
+.tag-pick-item:hover { background: var(--soft); }
+.tag-pick-item.is-on { background: var(--active); }
+.tag-pick-item.is-new { color: var(--link); }
+.tp-check { flex: 0 0 13px; width: 13px; color: var(--link); font-size: calc(10px * var(--fs)); opacity: 0; }
+.tag-pick-item.is-on .tp-check,
+.tag-pick-item.is-new .tp-check { opacity: 1; }
+.tp-dot { flex: 0 0 7px; width: 7px; height: 7px; border-radius: 50%; background: hsl(var(--hue, 220) 55% 62%); }
+.tp-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: calc(12px * var(--fs));
+  color: var(--ink-2);
+}
+.tag-pick-item.is-on .tp-name { color: var(--ink); }
+.tp-count { flex: 0 0 auto; font-size: calc(10px * var(--fs)); color: var(--muted-2); font-variant-numeric: tabular-nums; }
+.tag-pick-empty { grid-column: 1 / -1; margin: 16px 0; text-align: center; font-size: calc(11.5px * var(--fs)); color: var(--muted-2); }
 .link-split { flex: 1; min-height: 0; min-width: 0; display: flex; }
 .link-folders {
   flex: 0 0 216px;

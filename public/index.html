@@ -299,6 +299,34 @@
     </div>
   </div>
 
+  <!-- 标签：与关联笔记弹窗同尺寸 -->
+  <div class="modal" id="tagModal" hidden>
+    <div class="modal-mask" data-tag-close></div>
+    <div class="modal-card tag-modal-card" role="dialog" aria-modal="true" aria-labelledby="tagModalTitle" tabindex="-1">
+      <div class="modal-head">
+        <div class="modal-titles">
+          <h2 id="tagModalTitle">标签</h2>
+          <p>搜索已有标签，点一下添加，再点取消；找不到就直接新建。</p>
+        </div>
+        <button class="modal-x" data-tag-close title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body tag-body">
+        <div class="tag-panel">
+          <input id="tagPickSearch" class="tag-search" type="text" placeholder="搜索标签，回车可直接新建…" autocomplete="off" />
+          <div class="tag-pick-list" id="tagPickList" role="listbox" aria-multiselectable="true"></div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="modal-hint" id="tagModalHint"></span>
+        <button class="btn-dark" data-tag-close>完成</button>
+      </div>
+    </div>
+  </div>
+
   <script src="/app.js"></script>
 </body>
 </html>

@@ -988,7 +988,10 @@ function sideChip(label, offAttr, title) {
 }
 
 function sideChipsHTML(kind, n) {
-  const addBtn = `<button class="side-chip-add" data-chip-add="${kind}" title="添加${kind === 'tag' ? '标签' : '分类'}" aria-label="添加${kind === 'tag' ? '标签' : '分类'}">＋</button>`;
+  const addBtn =
+    kind === 'tag'
+      ? '<button class="side-chip-add" data-tag-open title="添加标签" aria-label="添加标签">＋</button>'
+      : `<button class="side-chip-add" data-chip-add="${kind}" title="添加分类" aria-label="添加分类">＋</button>`;
   if (kind === 'tag') {
     const list = (n.tags || []).map(tagById).filter(Boolean);
     const chips = list
@@ -1468,13 +1471,128 @@ function renderTagPicker() {
   const chosen = state.draft?.tags || [];
   const box = $('#tagPicker');
   if (!box) return;
+  const chips = chosen
+    .map((id) => tagById(id))
+    .filter(Boolean)
+    .map((t) => `<button class="tag-chip is-on" data-pick="${t.id}" title="点击移除标签">#${esc(t.name)}</button>`)
+    .join('');
   box.innerHTML =
-    state.tags
-      .map(
-        (t) =>
-          `<button class="tag-chip ${chosen.includes(t.id) ? 'is-on' : ''}" data-pick="${t.id}">#${esc(t.name)}</button>`,
-      )
-      .join('') + '<button class="tag-chip add" data-pick="__new">＋ 新标签</button>';
+    chips + '<button class="tag-chip add" data-tag-open title="添加标签" aria-label="添加标签">＋</button>';
+}
+
+/* 标签弹窗：编辑页改草稿、详情页右栏直接改笔记，两处共用；尺寸与「关联笔记」弹窗一致 */
+let tagModal = null; // { mode: 'draft' | 'note', noteId, q }
+
+function tagModalChosen() {
+  if (!tagModal) return [];
+  if (tagModal.mode === 'draft') return state.draft?.tags || [];
+  return noteById(tagModal.noteId)?.tags || [];
+}
+
+function openTagModal() {
+  if (state.route === 'edit' && state.draft) tagModal = { mode: 'draft', q: '' };
+  else if (state.route === 'detail' && state.currentId) tagModal = { mode: 'note', noteId: state.currentId, q: '' };
+  else return;
+  const m = $('#tagModal');
+  if (!m) return;
+  if (sidePick) {
+    sidePick = null;
+    rerenderDetail();
+  }
+  m.hidden = false;
+  document.body.classList.add('modal-open');
+  const input = $('#tagPickSearch');
+  if (input) input.value = '';
+  renderTagModal();
+  setTimeout(() => input?.focus(), 60);
+}
+
+function closeTagModal() {
+  const m = $('#tagModal');
+  if (m) m.hidden = true;
+  tagModal = null;
+  const stillOpen = [...document.querySelectorAll('.modal')].some((el) => !el.hidden);
+  if (!stillOpen) document.body.classList.remove('modal-open');
+}
+
+function renderTagModal() {
+  const list = $('#tagPickList');
+  if (!tagModal || !list) return;
+  const chosen = tagModalChosen();
+  const q = (tagModal.q || '').trim();
+  const ql = q.toLowerCase();
+  const countOf = (id) => state.notes.filter((n) => (n.tags || []).includes(id)).length;
+  const items = state.tags
+    .filter((t) => !ql || String(t.name).toLowerCase().includes(ql))
+    .map((t) => ({ t, c: countOf(t.id) }))
+    .sort((a, b) => b.c - a.c || String(a.t.name).localeCompare(String(b.t.name), 'zh'));
+
+  const rows = items.map(({ t, c }) => {
+    const on = chosen.includes(t.id);
+    return `<button type="button" class="tag-pick-item ${on ? 'is-on' : ''}" data-tag-toggle="${t.id}" role="option" aria-selected="${on ? 'true' : 'false'}">
+      <span class="tp-check" aria-hidden="true">✓</span>
+      <span class="tp-dot" style="--hue:${Number(t.hue) || 220}"></span>
+      <span class="tp-name">#${esc(t.name)}</span>
+      <span class="tp-count">${c}</span>
+    </button>`;
+  });
+
+  const exact = q && state.tags.some((t) => String(t.name).trim().toLowerCase() === ql);
+  if (q && !exact) {
+    rows.unshift(`<button type="button" class="tag-pick-item is-new" data-tag-new-name="${esc(q)}" role="option" aria-selected="false">
+      <span class="tp-check" aria-hidden="true">＋</span>
+      <span class="tp-name">新建「${esc(q)}」</span>
+    </button>`);
+  }
+
+  list.innerHTML = rows.join('') || '<div class="tag-pick-empty">还没有标签，输入名称回车即可新建</div>';
+  const hint = $('#tagModalHint');
+  if (hint) hint.textContent = `已选 ${chosen.length} 个 · 共 ${state.tags.length} 个标签`;
+}
+
+async function toggleTagInModal(id) {
+  if (!tagModal) return;
+  if (tagModal.mode === 'draft') {
+    if (!state.draft) return;
+    if (!Array.isArray(state.draft.tags)) state.draft.tags = [];
+    const i = state.draft.tags.indexOf(id);
+    if (i >= 0) state.draft.tags.splice(i, 1);
+    else state.draft.tags.push(id);
+    renderTagPicker();
+    renderTagModal();
+    return;
+  }
+  await toggleTagOnNote(tagModal.noteId, id);
+  renderTagModal();
+}
+
+async function createTagInModal(name) {
+  const clean = String(name || '').trim();
+  if (!clean || !tagModal) return;
+  const dup = state.tags.find((t) => String(t.name).trim().toLowerCase() === clean.toLowerCase());
+  if (dup) {
+    await toggleTagInModal(dup.id);
+    return;
+  }
+  if (tagModal.mode === 'note') {
+    await createTagOnNote(tagModal.noteId, clean);
+  } else {
+    try {
+      const { tag } = await api('/tags', { method: 'POST', body: { name: clean, hue: Math.floor(Math.random() * 360) } });
+      state.tags.push(tag);
+      state.draft.tags = [...(state.draft.tags || []), tag.id];
+      renderTagPicker();
+      renderNav();
+    } catch (e) {
+      if (e.message !== 'unauthorized') toast(e.message, true);
+      return;
+    }
+  }
+  if (!tagModal) return;
+  tagModal.q = '';
+  const input = $('#tagPickSearch');
+  if (input) input.value = '';
+  renderTagModal();
 }
 
 /* ------------------------- 分类 / 类型 / 状态：自绘下拉 ------------------------- */
@@ -2734,6 +2852,38 @@ function bindEvents() {
     $('#linkPickSearch')?.addEventListener('input', (e) => renderLinkModal(e.target.value));
   }
 
+  // 标签弹窗
+  const tagModalEl = $('#tagModal');
+  if (tagModalEl) {
+    tagModalEl.addEventListener('click', (e) => {
+      if (e.target.closest('[data-tag-close]')) {
+        closeTagModal();
+        return;
+      }
+      const row = e.target.closest('[data-tag-toggle]');
+      if (row) {
+        toggleTagInModal(row.dataset.tagToggle);
+        return;
+      }
+      const add = e.target.closest('[data-tag-new-name]');
+      if (add) createTagInModal(add.dataset.tagNewName);
+    });
+    $('#tagPickSearch')?.addEventListener('input', (e) => {
+      if (!tagModal) return;
+      tagModal.q = e.target.value;
+      renderTagModal();
+    });
+    $('#tagPickSearch')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !tagModal) return;
+      e.preventDefault();
+      const q = (tagModal.q || '').trim();
+      if (!q) return;
+      const exact = state.tags.find((t) => String(t.name).trim().toLowerCase() === q.toLowerCase());
+      if (exact) toggleTagInModal(exact.id);
+      else createTagInModal(q);
+    });
+  }
+
   // 全页面字号：三角展开/收起 + 滑块
   const fsToggle = $('#fontCtlToggle');
   if (fsToggle) {
@@ -2784,6 +2934,12 @@ function bindEvents() {
       e.preventDefault();
       const target = document.getElementById(tocLink.dataset.toc);
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      return;
+    }
+
+    // 标签：编辑页标签行的「＋」和详情页右栏的「＋」都开同一个弹窗
+    if (e.target.closest('[data-tag-open]')) {
+      openTagModal();
       return;
     }
 
@@ -2852,29 +3008,7 @@ function bindEvents() {
     const chip = e.target.closest('[data-pick]');
     if (chip) {
       if (!state.draft) return;
-      if (chip.dataset.pick === '__new') {
-        const name = await askText({
-          title: '新建标签',
-          label: '标签名称',
-          placeholder: '比如 GitHub、RAG、架构',
-          hint: '建好会自动勾选到这篇笔记上',
-          okText: '创建',
-        });
-        if (!name) return;
-        try {
-          const { tag } = await api('/tags', {
-            method: 'POST',
-            body: { name, hue: Math.floor(Math.random() * 360) },
-          });
-          state.tags.push(tag);
-          state.draft.tags.push(tag.id);
-          renderTagPicker();
-          renderNav();
-        } catch (err) {
-          if (err.message !== 'unauthorized') toast(err.message, true);
-        }
-        return;
-      }
+      if (!Array.isArray(state.draft.tags)) state.draft.tags = [];
       const id = chip.dataset.pick;
       const idx = state.draft.tags.indexOf(id);
       if (idx >= 0) state.draft.tags.splice(idx, 1);
@@ -2932,6 +3066,10 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
+      if (!$('#tagModal').hidden) {
+        closeTagModal();
+        return;
+      }
       if (!$('#linkModal').hidden) {
         closeLinkModal();
         return;
