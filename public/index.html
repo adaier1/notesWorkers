@@ -299,35 +299,6 @@
     </div>
   </div>
 
-  <!-- 知识图谱 -->
-  <div class="modal" id="graphModal" hidden>
-    <div class="modal-mask" data-graph-close></div>
-    <div class="modal-card wide" role="dialog" aria-modal="true" aria-labelledby="graphTitle" tabindex="-1">
-      <div class="modal-head">
-        <div class="modal-titles">
-          <h2 id="graphTitle">知识图谱</h2>
-          <p>以当前笔记为中心；点节点打开笔记，点「＋」展开它的下一层。</p>
-        </div>
-        <button class="modal-x" data-graph-close title="关闭">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
-        </button>
-      </div>
-
-      <div class="graph-wrap">
-        <svg id="graphSvg" viewBox="0 0 760 470" role="img" aria-label="笔记关联图"></svg>
-        <div class="graph-side" id="graphSide"></div>
-      </div>
-
-      <div class="modal-foot">
-        <span class="modal-hint" id="graphHint"></span>
-        <div class="app-modal-btns">
-          <button class="btn-ghost" id="graphCenter">回到中心</button>
-          <button class="btn-dark" data-graph-close>完成</button>
-        </div>
-      </div>
-    </div>
-  </div>
-
   <script src="/app.js"></script>
 </body>
 </html>

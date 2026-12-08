@@ -16,7 +16,7 @@ curl -s "https://<你的域名>/mcp?key=$MCP_KEY" \
 - 未带 key 或 key 不对：HTTP 401 + `JSON-RPC error -32001`。
 - 工具内部错误返回 `{ isError: true, content: [{type:'text', text:'…'}] }`，不抛协议错误。
 
-## 2. 工具清单（19）
+## 2. 工具清单（18）
 
 ### 原有（保持不变）
 
@@ -41,7 +41,6 @@ curl -s "https://<你的域名>/mcp?key=$MCP_KEY" \
 | `unlink_notes` | source_id, target_id, relation_type? | 删除关联（不传类型则全删） |
 | `get_backlinks` | id | 谁引用了它（含类型、来源 wikilink/manual） |
 | `get_related_notes` | id | 出边 + 入边 + 未解析引用 |
-| `get_note_graph` | id, depth(1–2), limit(≤80) | 局部图谱（节点 / 边 / 度数） |
 | `find_orphan_notes` | limit | 没有任何关联的笔记 |
 | `find_broken_links` | limit | 正文写了 `[[标题]]` 但找不到目标 |
 | `get_knowledge_stats` | — | 笔记/关联/孤立/失效/平均度/最常被引用/最活跃标签 |
@@ -97,7 +96,6 @@ curl -s "https://<你的域名>/mcp?key=$MCP_KEY" \
 - 写入前先 `search_notes_advanced` 判重（支持中文、标签、分类组合），比 `search_notes` 更准。
 - 新建笔记后如需挂关联：正文写 `[[标题]]`（保存时自动落库），或用 `link_notes` 明确指定 `relation_type`。
 - 清理阶段：`find_orphan_notes` → 挑相关笔记 `link_notes`；`find_broken_links` → 改正文里的旧标题；`find_duplicate_notes` → 人工合并。
-- `get_note_graph` 只取 1–2 层，别一次拉全库。
 
 ## 5. 与 Web API 的关系
 
@@ -110,6 +108,5 @@ curl -s "https://<你的域名>/mcp?key=$MCP_KEY" \
 | `search_notes_advanced` / `list_notes` | `searchNotes()` / `GET /api/search` |
 | `link_notes` / `unlink_notes` | `linkNotes()` / `unlinkNotes()` / `POST|DELETE /api/links` |
 | `get_backlinks` / `get_related_notes` | `getNoteLinks()` / `GET /api/notes/:id/links` |
-| `get_note_graph` | `noteGraph()` / `GET /api/graph` |
 | `get_knowledge_stats` | `knowledgeStats()` / `GET /api/stats` |
 | `find_orphan_notes` / `find_broken_links` / `find_duplicate_notes` | `GET /api/insights` |

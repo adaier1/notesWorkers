@@ -98,7 +98,7 @@ echo "✓ 基础五工具齐全，可以写笔记"
 
 # 2.0 扩展工具：有就提示能用全文搜索 / 关联维护，没有也不影响写笔记
 if printf '%s\n' "$NAMES" | grep -qx "search_notes_advanced"; then
-  echo "✓ 服务端 2.0：共 ${COUNT} 个工具（全文搜索、反向链接、图谱、统计可用）"
+  echo "✓ 服务端 2.0：共 ${COUNT} 个工具（全文搜索、反向链接、统计可用）"
 else
   echo "· 服务端 1.x：只有基础工具，检索/关联维护的新接口不可用（升级 Worker 后可用）"
 fi

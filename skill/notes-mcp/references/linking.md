@@ -138,7 +138,6 @@ link_notes { source_id: "A", target_id: "B", relation_type: "supplements", label
 | 只看谁引用了它 | `get_backlinks { id }` |
 | 全库失效引用 | `find_broken_links { limit }` |
 | 全库孤立笔记 | `find_orphan_notes { limit }` |
-| 局部图谱（1–2 层） | `get_note_graph { id, depth }` |
 | 整体关联度 / 最常被引用 | `get_knowledge_stats` |
 | 手工补一条关系（带类型） | `link_notes { source_id, target_id, relation_type }` |
 | 手工断一条关系 | `unlink_notes { source_id, target_id }` |

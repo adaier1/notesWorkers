@@ -1277,7 +1277,6 @@ function readHTML(n) {
       <button class="back-btn" data-act="back" title="返回列表">${ICON_BACK}</button>
       <div class="detail-top-actions">
         ${chips}
-        <button class="btn-ghost" data-act="graph">知识图谱</button>
         <button class="btn-ghost" data-act="edit">编辑</button>
       </div>
     </div>
@@ -2735,32 +2734,6 @@ function bindEvents() {
     $('#linkPickSearch')?.addEventListener('input', (e) => renderLinkModal(e.target.value));
   }
 
-  // 图谱弹窗
-  const graphModal = $('#graphModal');
-  if (graphModal) {
-    graphModal.addEventListener('click', (e) => {
-      if (e.target.closest('[data-graph-close]')) {
-        closeGraphModal();
-        return;
-      }
-      const node = e.target.closest('[data-gnode]');
-      if (node) {
-        graphState.selected = node.dataset.gnode;
-        drawGraph();
-        return;
-      }
-      const open = e.target.closest('[data-gopen]');
-      if (open) {
-        closeGraphModal();
-        openNote(open.dataset.gopen);
-        return;
-      }
-      const center = e.target.closest('[data-gcenter]');
-      if (center) loadGraph(center.dataset.gcenter);
-    });
-    $('#graphCenter')?.addEventListener('click', () => graphState.root && loadGraph(graphState.root));
-  }
-
   // 全页面字号：三角展开/收起 + 滑块
   const fsToggle = $('#fontCtlToggle');
   if (fsToggle) {
@@ -2919,7 +2892,6 @@ function bindEvents() {
     else if (act === 'save') saveNote();
     else if (act === 'delete') deleteNote();
     else if (act === 'tab') switchTab(btn.dataset.tab);
-    else if (act === 'graph') openGraphModal(state.currentId);
     else if (act === 'pick-link') openLinkModal();
     else if (act === 'pin') {
       if (!state.draft) return;
@@ -2960,10 +2932,6 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
-      if (!$('#graphModal').hidden) {
-        closeGraphModal();
-        return;
-      }
       if (!$('#linkModal').hidden) {
         closeLinkModal();
         return;
@@ -3000,7 +2968,7 @@ function bindEvents() {
   });
 }
 
-/* --------------------------- 手动关联 / 知识图谱 --------------------------- */
+/* ------------------------------ 手动关联 ------------------------------ */
 /* 关联类型来自服务端 relation_types 表，用户可增删；这份只在迁移没跑时兜底 */
 const DEFAULT_REL_TYPES = [
   { key: 'related', label: '相关', reverse_label: '相关', builtin: 1 },
@@ -3013,9 +2981,6 @@ const DEFAULT_REL_TYPES = [
 function relTypes() {
   const list = (state.relationTypes || []).filter(Boolean);
   return list.length ? list : DEFAULT_REL_TYPES;
-}
-function relLabel(key) {
-  return relTypes().find((t) => t.key === key)?.label || key;
 }
 
 let linkRel = 'related';
@@ -3298,153 +3263,6 @@ async function toggleLink(targetId) {
   } catch (e) {
     if (e.message !== 'unauthorized') toast(e.message, true);
   }
-}
-
-/* 图谱：局部、逐层展开，节点上限由服务端控制 */
-const graphState = { root: null, data: null, selected: null };
-
-async function openGraphModal(id) {
-  if (!id) return;
-  graphState.root = id;
-  graphState.selected = null;
-  $('#graphModal').hidden = false;
-  document.body.classList.add('modal-open');
-  await loadGraph(id);
-}
-
-function closeGraphModal() {
-  $('#graphModal').hidden = true;
-  document.body.classList.remove('modal-open');
-  graphState.data = null;
-}
-
-async function loadGraph(id, depth = 1) {
-  const svg = $('#graphSvg');
-  svg.innerHTML = '<text x="380" y="235" text-anchor="middle" class="graph-loading">正在生成图谱…</text>';
-  try {
-    const data = await api(`/graph?id=${encodeURIComponent(id)}&depth=${depth}&limit=48`);
-    graphState.data = data;
-    graphState.selected = data.root;
-    drawGraph();
-  } catch (e) {
-    svg.innerHTML = `<text x="380" y="235" text-anchor="middle" class="graph-loading">${esc(e.message || '加载失败')}</text>`;
-  }
-}
-
-const REL_STROKE = {
-  references: '#b9c0cc',
-  related: '#2563eb',
-  parent: '#8b7cd6',
-  child: '#8b7cd6',
-  derived_from: '#3f9b7a',
-  supplements: '#c08a3e',
-};
-
-function drawGraph() {
-  const data = graphState.data;
-  if (!data) return;
-  const svg = $('#graphSvg');
-  const W = 760;
-  const H = 470;
-  const cx = W / 2;
-  const cy = H / 2;
-  const root = data.nodes.find((n) => n.id === data.root) || data.nodes[0];
-  const others = data.nodes.filter((n) => n.id !== root.id);
-
-  // 一圈放 10 个，多的放第二圈
-  const ring1 = others.filter((n) => n.depth === 1);
-  const ring2 = others.filter((n) => n.depth > 1);
-  const R1 = Math.min(190, 90 + ring1.length * 9);
-  const R2 = R1 + 62;
-  const pos = new Map();
-  pos.set(root.id, { x: cx, y: cy, r: 26 });
-  const place = (list, R) => {
-    list.forEach((n, i) => {
-      const a = (Math.PI * 2 * i) / Math.max(list.length, 1) - Math.PI / 2;
-      pos.set(n.id, { x: cx + Math.cos(a) * R, y: cy + Math.sin(a) * R, r: 18 });
-    });
-  };
-  place(ring1, R1);
-  place(ring2, R2);
-
-  const edgeSvg = data.edges
-    .map((e) => {
-      const a = pos.get(e.source);
-      const b = pos.get(e.target);
-      if (!a || !b) return '';
-      const stroke = REL_STROKE[e.relation] || 'var(--line-2)';
-      return `<line x1="${a.x.toFixed(1)}" y1="${a.y.toFixed(1)}" x2="${b.x.toFixed(1)}" y2="${b.y.toFixed(1)}"
-        stroke="${stroke}" stroke-width="${e.origin === 'wikilink' ? 1.2 : 1.8}" ${
-          e.relation === 'related' ? '' : 'stroke-dasharray="0"'
-        } opacity="0.85" />`;
-    })
-    .join('');
-
-  const short = (t) => {
-    const s = String(t || '无标题笔记');
-    return s.length > 12 ? `${s.slice(0, 11)}…` : s;
-  };
-
-  const nodeSvg = data.nodes
-    .map((n) => {
-      const p = pos.get(n.id);
-      if (!p) return '';
-      const isRoot = n.id === root.id;
-      const isSel = n.id === graphState.selected;
-      const label = short(n.title);
-      return `<g class="gnode ${isRoot ? 'is-root' : ''} ${isSel ? 'is-sel' : ''}" data-gnode="${n.id}">
-          <circle cx="${p.x}" cy="${p.y}" r="${p.r}" />
-          ${isRoot ? '<circle class="gnode-ring" cx="' + p.x + '" cy="' + p.y + '" r="' + (p.r + 5) + '" />' : ''}
-          <text x="${p.x}" y="${p.y + p.r + 14}" text-anchor="middle">${esc(label)}</text>
-        </g>`;
-    })
-    .join('');
-
-  const relsInGraph = [...new Set(data.edges.map((e) => e.relation))];
-  svg.innerHTML = `
-    <g class="gedges">${edgeSvg}</g>
-    <g class="gnodes">${nodeSvg}</g>
-    <g class="glegend">
-      ${relsInGraph
-        .map(
-          (k, i) =>
-            `<g transform="translate(16,${16 + i * 16})">
-             <line x1="0" y1="5" x2="18" y2="5" stroke="${REL_STROKE[k] || '#c3c8d2'}" stroke-width="2"/>
-             <text x="24" y="9">${esc(relLabel(k))}</text>
-           </g>`,
-        )
-        .join('')}
-    </g>`;
-
-  $('#graphHint').textContent = `节点 ${data.nodes.length} 个 · 关系 ${data.edges.length} 条${data.truncated ? ' · 已达上限' : ''}`;
-  renderGraphSide();
-}
-
-function renderGraphSide() {
-  const data = graphState.data;
-  const side = $('#graphSide');
-  if (!data || !side) return;
-  const node = data.nodes.find((n) => n.id === graphState.selected) || data.nodes.find((n) => n.id === data.root);
-  const edges = data.edges.filter((e) => e.source === node.id || e.target === node.id);
-  side.innerHTML = `
-    <div class="gs-title">${esc(node.title || '无标题笔记')}</div>
-    <div class="gs-meta">${node.depth === 0 ? '中心笔记' : `第 ${node.depth} 层`} · 关联 ${edges.length} 条</div>
-    <div class="gs-links">
-      ${edges
-        .slice(0, 8)
-        .map((e) => {
-          const other = data.nodes.find((n) => n.id === (e.source === node.id ? e.target : e.source));
-          const dir = e.source === node.id ? '→' : '←';
-          return `<div class="gs-link">${dir} ${esc(other?.title || '（未知）')}<em>${esc(
-            relLabel(e.relation),
-          )}</em></div>`;
-        })
-        .join('') || '<div class="gs-empty">这条笔记还没有关联</div>'}
-    </div>
-    <div class="gs-actions">
-      <button class="btn-dark sm" data-gopen="${node.id}">打开笔记</button>
-      <button class="btn-ghost sm" data-gcenter="${node.id}">以它为中心</button>
-    </div>`;
 }
 
 /* --------------------------------- 启动 ---------------------------------- */

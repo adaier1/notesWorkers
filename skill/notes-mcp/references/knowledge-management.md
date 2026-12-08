@@ -1,6 +1,6 @@
 # 知识库维护
 
-八个维护模式。2.0 起工具有 19 个：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）+ 新 14 个（`search_notes_advanced` `list_notes` `list_tags` `manage_tags` `manage_categories` `link_notes` `unlink_notes` `get_backlinks` `get_related_notes` `get_note_graph` `find_orphan_notes` `find_broken_links` `get_knowledge_stats` `find_duplicate_notes`）。每个模式都标了**能做什么 / 不能做什么**，做不到的部分老实说，不要假装。
+八个维护模式。2.0 起工具有 18 个：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）+ 新 13 个（`search_notes_advanced` `list_notes` `list_tags` `manage_tags` `manage_categories` `link_notes` `unlink_notes` `get_backlinks` `get_related_notes` `find_orphan_notes` `find_broken_links` `get_knowledge_stats` `find_duplicate_notes`）。
 
 先记住两个基础设施限制：
 
@@ -238,7 +238,7 @@ list_notes(status: "active", limit: 50) / search_notes_advanced(from: "2025-01-0
 | 查重 | `search` ×2–3 → `get_note` ×≤3 → 报告 |
 | 关联（正文） | `search_notes_advanced` → 挑 2–5 篇 → `get_note` 核标题 → `update_note` ×N（只写一处，反链自动） |
 | 关联（标类型 / 不动正文） | `link_notes` → `get_related_notes` 复核 |
-| 反链 / 图谱 | `get_backlinks` / `get_related_notes` / `get_note_graph` |
+| 反链 | `get_backlinks` / `get_related_notes` |
 | 孤立 / 失效 | `find_orphan_notes` / `find_broken_links` |
 | 统计 | `get_knowledge_stats` |
 | 分类整理 | `list_tags` / `list_categories` → 报告 → `manage_tags` / `manage_categories` / `update_note` ×N |

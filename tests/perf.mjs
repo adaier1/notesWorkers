@@ -223,7 +223,6 @@ try {
       filter_links: await measure('仅有关联筛选', '/api/search?q=&has_links=1'),
       list_page: await measure('列表第 1 页（20 条）', '/api/search?q=&limit=20'),
       backlinks: await measure('反向链接查询', `/api/notes/${prefix}00003/links`),
-      graph: await measure('图谱展开 depth=1', `/api/notes/${prefix}00003/graph?depth=1`),
       stats: await measure('知识库统计', '/api/stats'),
     };
     const p1 = await req('/api/search?q=&limit=20');

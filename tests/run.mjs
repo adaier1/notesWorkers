@@ -262,10 +262,6 @@ try {
     man2.status === 201 && links2.data.out.filter((o) => o.note_id === nOrphan.id).length === 1,
   );
 
-  const g = await req(`/api/graph?id=${nSearch.id}&depth=2`);
-  check('图谱返回节点与边', g.data.nodes.length >= 2 && g.data.edges.length >= 1);
-  check('图谱以请求的笔记为根', g.data.root === nSearch.id);
-
   /* 改标题：ID 关联不丢 */
   await req(`/api/notes/${nFts.id}`, { method: 'PATCH', body: JSON.stringify({ title: 'FTS5 实验（改名）' }) });
   const links3 = await req(`/api/notes/${nSearch.id}/links`);
@@ -341,7 +337,7 @@ try {
   const OLD = ['create_note', 'search_notes', 'get_note', 'update_note', 'list_categories'];
   const NEW = [
     'search_notes_advanced', 'list_notes', 'list_tags', 'manage_tags', 'manage_categories',
-    'link_notes', 'unlink_notes', 'get_backlinks', 'get_related_notes', 'get_note_graph',
+    'link_notes', 'unlink_notes', 'get_backlinks', 'get_related_notes',
     'find_orphan_notes', 'find_broken_links', 'get_knowledge_stats', 'find_duplicate_notes',
   ];
   check('旧 MCP 工具全部保留', OLD.every((n) => names.includes(n)));

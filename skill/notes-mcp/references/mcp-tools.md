@@ -2,8 +2,8 @@
 
 这份文档以 `src/index.js` / `src/search.js` / `src/links.js` 的实际实现为准，不是设计意图。参数限制、搜索范围、返回值都按代码写，踩坑点标了 ⚠️。
 
-> 2.0 起共 **19 个工具**：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）
-> 名字、参数、返回文本**一字未改**；新增 14 个（搜索、关联、图谱、统计、维护）。
+> 2.0 起共 **18 个工具**：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）
+> 名字、参数、返回文本**一字未改**；新增 13 个（搜索、关联、统计、维护）。
 > 老客户端只认原来 5 个也能继续用，只是拿不到新能力。
 
 ## 端点与鉴权
@@ -30,7 +30,7 @@ https://<你的域名>/mcp?key=<密钥>
 | --- | --- |
 | `initialize` | 握手，回 `protocolVersion`、`capabilities.tools`、`serverInfo`（name `notes-workers`），以及一段 `instructions` |
 | `ping` | 存活检查，返回 `{}` |
-| `tools/list` | 全部工具定义（19 个） |
+| `tools/list` | 全部工具定义（18 个） |
 | `tools/call` | 调用工具 |
 | `prompts/list` / `resources/list` | 都返回空数组 |
 
@@ -143,7 +143,7 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 - 篇数统计**包含归档笔记**。
 - 想要「标签 + 数量 + id」用 `list_tags`。
 
-## 新增 14 个工具
+## 新增 13 个工具
 
 ### 搜索
 
@@ -245,13 +245,7 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 未解析引用（1）：「某个不存在的标题」
 ```
 
-### 图谱与统计
-
-#### get_note_graph
-
-`id` 必填，`depth` 1–2（默认 1），`limit` 节点上限（默认 40，最大 80）。返回中心、节点（标题/层级/度）、边数、是否截断。
-
-> 只取局部：想「展开下一层」就对目标节点再调一次，不要指望一次拿全库。
+### 统计
 
 #### get_knowledge_stats
 
@@ -300,7 +294,6 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 | 失效链接（写了标题但目标不存在） | ✅ | `find_broken_links` |
 | 找重复笔记 | ✅ | `find_duplicate_notes` |
 | 知识库总体情况 | ✅ | `get_knowledge_stats` |
-| 局部图谱 | ✅ | `get_note_graph`（1–2 层，节点 ≤80） |
 | 移动分类分组 | ❌ | 分组调整只能在前端「编辑导航」 |
 | 读取采集时间 | ❌ | 用 `get_note` 里的「更新」时间 |
 

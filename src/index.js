@@ -18,7 +18,6 @@ import {
   unlinkNotes,
   syncNoteLinks,
   detachNote,
-  noteGraph,
   knowledgeStats,
   findOrphanNotes,
   findBrokenLinks,
@@ -399,7 +398,6 @@ async function handleApi(request, env, url) {
   /* ---------------------------- 2.0 搜索与关联 ---------------------------- */
   if (resource === 'search' && method === 'GET') return handleSearch(request, env, url);
   if (resource === 'stats' && method === 'GET') return json(await knowledgeStats(env));
-  if (resource === 'graph' && method === 'GET') return handleGraph(env, url);
   if (resource === 'insights' && method === 'GET') return handleInsights(env, url);
   if (resource === 'tags' && method === 'GET') return listTagsApi(env);
 
@@ -630,7 +628,7 @@ async function getNote(env, id) {
   return json({ note: { ...row, tags: parseTags(row.tags), category_ids: ids, links } });
 }
 
-/* ------------------------- 2.0：搜索 / 图谱 / 统计接口 ------------------------- */
+/* ------------------------- 2.0：搜索 / 统计接口 ------------------------- */
 
 /* 搜索限流：单 isolate 内存滑动窗口，够挡住脚本刷接口；单用户正常用不会触发。
    上限可用环境变量 SEARCH_RATE_LIMIT 调整（压测/本地测试会调高）。 */
@@ -768,16 +766,6 @@ async function handleSearch(request, env, url) {
     terms: data.terms,
     query: { q: opts.q, categories: opts.categoryIds, tags: opts.tagIds, kind: opts.kind, status: opts.status },
   });
-}
-
-async function handleGraph(env, url) {
-  const id = String(url.searchParams.get('id') || '').trim();
-  if (!id) return json({ error: 'missing_id', message: '缺少 id' }, 400);
-  const depth = Number(url.searchParams.get('depth') || 1);
-  const limit = Number(url.searchParams.get('limit') || 40);
-  const data = await noteGraph(env, { id, depth, limit });
-  if (data.error) return json(data, data.error === 'not_found' ? 404 : 400);
-  return json(data);
 }
 
 async function handleInsights(env, url) {
@@ -1445,20 +1433,6 @@ const MCP_TOOLS = [
     },
   },
   {
-    name: 'get_note_graph',
-    title: '局部知识图谱',
-    description: '以某篇笔记为中心取局部图谱（depth 1-2），返回节点与边，节点数量有上限，适合按需展开。',
-    inputSchema: {
-      type: 'object',
-      properties: {
-        id: { type: 'string', description: '中心笔记 id' },
-        depth: { type: 'number', description: '展开层数 1-2，默认 1' },
-        limit: { type: 'number', description: '节点上限，默认 40，最大 80' },
-      },
-      required: ['id'],
-    },
-  },
-  {
     name: 'find_orphan_notes',
     title: '找孤立笔记',
     description: '列出没有任何关联（既没引用别人，也没被别人引用）的笔记，适合补关联。',
@@ -2026,17 +2000,6 @@ async function toolGetRelatedNotes(args, env) {
   return { text: parts.join('\n\n') };
 }
 
-async function toolGetNoteGraph(args, env) {
-  const id = String(args.id || '').trim();
-  if (!id) return { error: true, text: '缺少 id' };
-  const g = await noteGraph(env, { id, depth: Number(args.depth) || 1, limit: Number(args.limit) || 40 });
-  if (g.error) return { error: true, text: g.message || g.error };
-  const nodes = g.nodes.map((n) => `- ${n.title}（id: ${n.id}，第 ${n.depth} 层，度 ${n.degree}）`).join('\n');
-  return {
-    text: `中心：${g.nodes.find((n) => n.id === g.root)?.title || g.root}\n节点 ${g.nodes.length} 个${g.truncated ? '（已截断）' : ''}，边 ${g.edges.length} 条\n${nodes}`,
-  };
-}
-
 async function toolFindOrphans(args, env) {
   const rows = await findOrphanNotes(env, { limit: Number(args.limit) || 20 });
   if (!rows.length) return { text: '没有孤立笔记，所有笔记都有至少一条关联。' };
@@ -2101,7 +2064,6 @@ MCP_TOOL_MAP.link_notes.run = toolLinkNotes;
 MCP_TOOL_MAP.unlink_notes.run = toolUnlinkNotes;
 MCP_TOOL_MAP.get_backlinks.run = toolGetBacklinks;
 MCP_TOOL_MAP.get_related_notes.run = toolGetRelatedNotes;
-MCP_TOOL_MAP.get_note_graph.run = toolGetNoteGraph;
 MCP_TOOL_MAP.find_orphan_notes.run = toolFindOrphans;
 MCP_TOOL_MAP.find_broken_links.run = toolFindBrokenLinks;
 MCP_TOOL_MAP.get_knowledge_stats.run = toolGetKnowledgeStats;

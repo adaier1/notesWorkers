@@ -137,23 +137,7 @@
 - 400：`label_required` / `duplicate_label`；`related` 是默认类型，删它会返回 `protected`；
   类型仍被关联使用时返回 `in_use` 和 `count`，需先把那些关联改成别的类型。
 
-## 5. 图谱 `GET /api/graph?id=&depth=&limit=`（新增）
-
-`depth` 1–2（默认 1），`limit` 节点上限（默认 40，最大 80）。
-
-```json
-{
-  "root": "中心笔记 id",
-  "nodes": [{ "id": "…", "title": "…", "kind": "doc", "depth": 0, "degree": 2 }],
-  "edges": [{ "id": "…", "source": "…", "target": "…", "relation": "references", "origin": "wikilink" }],
-  "truncated": false,
-  "degree": { "in": 0, "out": 1 }
-}
-```
-
-节点按需展开：前端点某个节点后再请求以它为 `id` 的图谱即可，不一次渲染全库。
-
-## 6. 统计 `GET /api/stats`（新增）
+## 5. 统计 `GET /api/stats`（新增）
 
 ```json
 {
@@ -166,17 +150,17 @@
 }
 ```
 
-## 7. 洞察 `GET /api/insights?kind=orphans|broken|duplicates|all&limit=`（新增）
+## 6. 洞察 `GET /api/insights?kind=orphans|broken|duplicates|all&limit=`（新增）
 
 - `orphans`：没有任何出入边的笔记。
 - `broken`：`note_link_refs` 里解析不到目标（或目标已删除）的引用。
 - `duplicates`：标题（忽略大小写/空白）或原文链接重复的笔记。
 
-## 8. 标签目录 `GET /api/tags`（新增）
+## 7. 标签目录 `GET /api/tags`（新增）
 
 返回 `{ tags: [{id,name,hue,sort,note_count}], categories: [{id,group_id,name,icon,sort,note_count}] }`，供筛选器与 MCP 使用。
 
-## 9. 维护
+## 8. 维护
 
 | 接口 | 说明 |
 |---|---|
@@ -184,7 +168,7 @@
 | `POST /api/admin/links?offset=&limit=` | 只重建正文 `[[标题]]` → `note_links` |
 | `POST /api/admin/dedupe` | 清理重复关联与指向已删除笔记的悬挂行 |
 
-## 10. 列表接口的 `lean`
+## 9. 列表接口的 `lean`
 
 `GET /api/bootstrap?lean=1` 与 `GET /api/notes?lean=1` 不返回 `content`，只给卡片字段（标题、摘要、分类、标签、字数、时间）。
 本站前端用 lean 模式，打开详情时再 `GET /api/notes/:id` 取正文与关联。默认行为（不带 `lean`）完全不变。

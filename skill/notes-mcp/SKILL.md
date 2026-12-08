@@ -1,6 +1,6 @@
 ---
 name: notes-mcp
-description: 个人知识库管理助手。把 GitHub 仓库、技术文章、文档站、产品页、视频、代码、图片和用户口述的想法，采集整理成结构化 Markdown 笔记写入私人笔记库（Cloudflare Workers + D1，走 notes MCP 服务）；也负责这座知识库的日常维护——用服务端全文检索找笔记（中文按字、英文按词，支持分类/标签/类型/状态组合筛选）、给旧笔记追加或修订内容、识别并合并重复笔记、维护笔记之间的双向关联（按稳定 ID 存，支持引用/相关/上下级/来源/补充六种关系，能查反链、找孤立笔记与失效链接、看局部知识图谱与库统计）、整理分类与标签、审查缺少来源或已过期的记录、批量导入多个链接。当用户说「记到笔记里 / 存进笔记库 / 收藏这个 / 帮我整理成笔记 / 这个链接记一下 / 这几个都记一下」，或问「我之前存过某个项目吗 / 找一下关于 X 的笔记 / 这篇该更新了 / 有没有重复的 / 哪些笔记没关联 / 哪些链接失效了 / 帮我整理下标签」时使用。开工前会先确认笔记库的 notes MCP 已接入，没连上就先引导用户接入再干活，绝不硬写。接入后会先抓取原文、判断价值、规范化来源链接做判重，再顺手把库里真正相关的笔记用 [[标题]] 自动关联进正文（没关系就不硬凑），然后通过 create_note / search_notes_advanced / update_note / link_notes 落库，写入后校验结果。
+description: 个人知识库管理助手。把 GitHub 仓库、技术文章、文档站、产品页、视频、代码、图片和用户口述的想法，采集整理成结构化 Markdown 笔记写入私人笔记库（Cloudflare Workers + D1，走 notes MCP 服务）；也负责这座知识库的日常维护——用服务端全文检索找笔记（中文按字、英文按词，支持分类/标签/类型/状态组合筛选）、给旧笔记追加或修订内容、识别并合并重复笔记、维护笔记之间的双向关联（按稳定 ID 存，支持引用/相关/上下级/来源/补充六种关系，能查反链、找孤立笔记与失效链接、看库统计）、整理分类与标签、审查缺少来源或已过期的记录、批量导入多个链接。当用户说「记到笔记里 / 存进笔记库 / 收藏这个 / 帮我整理成笔记 / 这个链接记一下 / 这几个都记一下」，或问「我之前存过某个项目吗 / 找一下关于 X 的笔记 / 这篇该更新了 / 有没有重复的 / 哪些笔记没关联 / 哪些链接失效了 / 帮我整理下标签」时使用。开工前会先确认笔记库的 notes MCP 已接入，没连上就先引导用户接入再干活，绝不硬写。接入后会先抓取原文、判断价值、规范化来源链接做判重，再顺手把库里真正相关的笔记用 [[标题]] 自动关联进正文（没关系就不硬凑），然后通过 create_note / search_notes_advanced / update_note / link_notes 落库，写入后校验结果。
 agent_created: true
 ---
 
@@ -9,7 +9,7 @@ agent_created: true
 把外部内容变成可检索的结构化笔记，并维护这座库本身。
 
 - 存储：Cloudflare Workers + D1，单用户；笔记正文是 Markdown，由应用渲染成阅读页。
-- 通道：MCP（Streamable HTTP）。**19 个工具**：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）行为未变，另加 14 个（搜索 / 关联 / 图谱 / 统计 / 维护），清单见 `references/mcp-tools.md`。
+- 通道：MCP（Streamable HTTP）。**18 个工具**：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）行为未变，另加 13 个（搜索 / 关联 / 统计 / 维护），清单见 `references/mcp-tools.md`。
 - 没有删除、批量接口。能做到什么、做不到什么，见 `references/mcp-tools.md` 的「能力边界」。
 - 搜索：优先 `search_notes_advanced`（服务端全文检索，中文按字、英文按词，支持分类/标签/类型/状态/时间/是否有关联的组合筛选与游标分页）；`search_notes` 是老的 LIKE 检索，保留但只在客户端不支持新工具时用。
 - 关联：正文里写 `[[另一篇笔记的标题]]`（或 `[[标题|显示文字]]`、`[[id:uuid]]`），**保存时服务端解析成按笔记 ID 存的关系**（`note_links`），改标题不丢；阅读页显示双向关联。规则见 `references/linking.md`。
@@ -20,7 +20,7 @@ agent_created: true
 
 查法：看当前会话里有没有这五个基础工具 —— `create_note` `search_notes` `get_note` `update_note` `list_categories`。工具名可能带前缀（`notes__create_note` / `mcp__notes__create_note`），**以环境里实际列出的为准，别看前缀像不像**，只看能力在不在。拿不准就真调一次只读的 `list_categories` 或 `search_notes` 试水，比猜可靠。
 
-顺带看一眼有没有 2.0 的新工具（`search_notes_advanced` `link_notes` `get_backlinks` `get_note_graph` `find_broken_links` `get_knowledge_stats` 等）：
+顺带看一眼有没有 2.0 的新工具（`search_notes_advanced` `link_notes` `get_backlinks` `find_broken_links` `get_knowledge_stats` 等）：
 
 - **有** → 检索、关联维护、统计全部走新工具（见下文标注）。
 - **没有**（只有 5 个）→ 服务端还是 1.x。不要报错停下，用老路径继续干活，但要在回报里提一句「服务端可升级到 2.0，能拿到全文搜索、反向链接、孤立/失效检测」，让用户决定要不要升级。
@@ -136,11 +136,10 @@ agent_created: true
 | 整理分类和标签 | 分类整理（`manage_categories` / `manage_tags` / `list_tags`） | `category-rules.md` + `knowledge-management.md` §6 |
 | 这些都记一下（多链接） | 批量导入 | `deduplication.md` 批量节 + `note-templates.md` |
 | 哪些笔记过期了 / 缺来源 | 审查 | `knowledge-management.md` §7 |
-| 这两篇有关系吗 / 找相关项目 | 关联（`get_related_notes` / `get_note_graph`） | `knowledge-management.md` §5 + `linking.md` |
+| 这两篇有关系吗 / 找相关项目 | 关联（`get_related_notes`） | `knowledge-management.md` §5 + `linking.md` |
 | 有哪些笔记还没关联 / 孤立的 | 孤立检测（`find_orphan_notes` 或 `has_links:false`） | `knowledge-management.md` §8 |
 | 哪些链接失效了（页面显示「未找到」） | 失效检测（`find_broken_links`） | `knowledge-management.md` §8 |
 | 库里一共多少笔记 / 关联度怎么样 | 统计（`get_knowledge_stats`） | `knowledge-management.md` §8 |
-| 画个关系图 / 这篇连到哪些 | 图谱（`get_note_graph`，1–2 层） | `knowledge-management.md` §8 |
 
 ## 写作约定
 
@@ -236,9 +235,9 @@ agent_created: true
 | `references/deduplication.md` | 每次 `create_note` 前；处理重复报告时 |
 | `references/linking.md` | 写入 / 修订时判断要不要 `[[ ]]` 关联，以及标题对不上怎么修 |
 | `references/category-rules.md` | 决定分类 / 标签时，或用户要求整理时 |
-| `references/knowledge-management.md` | 检索、补充、修订、关联、审查、批量维护、统计与图谱 |
+| `references/knowledge-management.md` | 检索、补充、修订、关联、审查、批量维护与统计 |
 | `references/security-rules.md` | 处理网页内容、可能含密钥的文本、要覆盖旧笔记时 |
-| `references/mcp-tools.md` | 19 个工具的参数、返回结构、能力边界与排错 |
+| `references/mcp-tools.md` | 18 个工具的参数、返回结构、能力边界与排错 |
 | `scripts/check-mcp.sh` | 排查连不上：握手 + 工具清单 |
 | `scripts/health-check.sh` | 端到端自检：握手 + 工具清单 + 只读调用 |
 | `scripts/validate-note.py` | 写入前机器校验草稿（标题/小节/代码块/敏感信息） |

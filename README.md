@@ -26,7 +26,7 @@
 notesWorkers/
 ├─ src/index.js      Worker：会话鉴权 + 全部 /api 接口 + 首次自动初始化
 ├─ src/search.js     全文搜索：CJK 切分、FTS5 查询、相关度、游标分页、LIKE 兜底
-├─ src/links.js      笔记关联：[[标题]] 解析、note_links、反链、图谱、统计、孤立/失效检测
+├─ src/links.js      笔记关联：[[标题]] 解析、note_links、反链、统计、孤立/失效检测
 ├─ public/           前端（无构建，纯静态）
 │  ├─ index.html
 │  ├─ styles.css
@@ -58,7 +58,7 @@ notesWorkers/
 - **卡片信息**：分类、类型、草稿 / 置顶标记、标签、字数、预计阅读分钟、更新时间。
 - **详情页阅读**：点卡片进入独立阅读页 —— 图标 + 标题 + 「编辑」按钮、标签、六项信息栏（分类 / 类型 / 状态 / 字数 / 阅读时长 / 更新时间）、Markdown 正文。左上角圆形返回按钮，`Esc` 也能返回列表。
 - **站内编辑**：详情页点「编辑」切换成编辑态 —— 标题、分类 / 类型 / 状态下拉、标签多选、Markdown 输入框与「编辑 / 预览」双 Tab、字数统计；保存后自动回到阅读页。`⌘/Ctrl + S` 保存，`Esc` 取消。新建笔记直接进入编辑态。
-- **笔记关联（稳定 ID）**：正文里写 `[[另一篇笔记的标题]]`（或 `[[标题|显示文字]]`）仍然是入口，但保存时会解析成 `note_links` 里的一条**按笔记 ID** 的有向记录，改标题不再影响关联。右侧信息栏按「本文关联 / 被这些笔记关联」分组展示，卡片带关联类型（引用 / 相关 / 上级主题 / 子主题 / 来源于 / 补充说明）与来源（正文链接 / 手动）。`[[id:uuid]]` 与旧写法「（id `uuid`）」同样识别。右侧「＋」可搜索笔记手动建立关联；「知识图谱」按钮打开局部图谱（SVG，按需逐层展开，点节点看详情、可「以它为中心」继续探索）。正文里写了但找不到目标的 `[[标题]]` 会进 `note_link_refs`，可用「失效链接」接口列出。
+- **笔记关联（稳定 ID）**：正文里写 `[[另一篇笔记的标题]]`（或 `[[标题|显示文字]]`）仍然是入口，但保存时会解析成 `note_links` 里的一条**按笔记 ID** 的有向记录，改标题不再影响关联。右侧信息栏按「本文关联 / 被这些笔记关联」分组展示，卡片带关联类型（引用 / 相关 / 上级主题 / 子主题 / 来源于 / 补充说明）与来源（正文链接 / 手动）。`[[id:uuid]]` 与旧写法「（id `uuid`）」同样识别。右侧「＋」可搜索笔记手动建立关联。正文里写了但找不到目标的 `[[标题]]` 会进 `note_link_refs`，可用「失效链接」接口列出。
 - **删除只在编辑态**：阅读页不提供删除入口，避免误删；编辑页右上角并排放「删除（红底白字）」和「保存（白底描边）」，删除仍需二次确认。
 - **MCP 服务**：内置一个 MCP（Streamable HTTP）端点，把地址加进 Cherry Studio / Cursor / Claude 等客户端后，agent 就能把整理好的内容直接写成笔记（见下方「MCP」）。
 - **三种视图**：三平铺 / 网格 / 列表，选择记在 localStorage。
@@ -95,9 +95,9 @@ agent 会抓取仓库页 → 写出「简介 / 特色 / 用法」小节 → 调�
 - **采集**：GitHub 仓库（含技术栈、部署方式、活跃度专项分析）、文章、文档站、产品页、视频、代码、图片、口述想法。
 - **整理**：8 套笔记模板、事实验证、事实与判断分层、URL 规范化判重、标签复用（带同义词映射）。**写入时默认不分类**——新笔记不传 `category`，直接落在侧栏那个固定的「未分类」入口；只有用户明确说了分类名或要求「帮我分类」时才归到具体分类。（注意：别把字符串「未分类」当分类名传，服务端会建一个同名真实分类。）
 - **关联**：写入时顺手把库里真正相关的旧笔记用 `[[标题]]` 链进正文（判重的候选直接复用，最多 0–4 篇，关系说不清就不加），保存时服务端解析成**按 ID 存**的关系，阅读页显示双向关联；六种关系类型（引用/相关/上下级/来源/补充）可用 `link_notes` 标。标题对不上会标「未找到」，也可用 `[[id:uuid]]` 精确指定。
-- **维护**：服务端全文检索（`search_notes_advanced`，支持分类/标签/类型/状态/时间/是否有关联的组合筛选与翻页）、旧笔记补充与修订（改前必读，防覆盖）、`find_duplicate_notes` 查重、`get_backlinks` / `get_related_notes` 查双向关联、`find_orphan_notes` 找孤立笔记、`find_broken_links` 找失效链接、`get_note_graph` 看局部图谱、`get_knowledge_stats` 看库统计、`manage_tags` / `manage_categories` 治理标签与分类、批量导入。
+- **维护**：服务端全文检索（`search_notes_advanced`，支持分类/标签/类型/状态/时间/是否有关联的组合筛选与翻页）、旧笔记补充与修订（改前必读，防覆盖）、`find_duplicate_notes` 查重、`get_backlinks` / `get_related_notes` 查双向关联、`find_orphan_notes` 找孤立笔记、`find_broken_links` 找失效链接、`get_knowledge_stats` 看库统计、`manage_tags` / `manage_categories` 治理标签与分类、批量导入。
 
-依赖 19 个 MCP 工具（原 5 个 + 2.0 新增 14 个），没有删除/批量接口的地方如实标注为「做不到」，并给出替代做法（归档用 `status: archived`）。
+依赖 18 个 MCP 工具（原 5 个 + 2.0 新增 13 个），没有删除/批量接口的地方如实标注为「做不到」，并给出替代做法（归档用 `status: archived`）。
 
 **开工前先验通道**：技能的第一步是检查 notes MCP 的五个基础工具在当前会话里是否可用（顺带识别服务端是 1.x 还是 2.0，2.0 才走全文搜索与关联维护）。没连上就不采集、不整理、不写库，直接给三步接入指引（复制带密钥地址 → 客户端加 Streamable HTTP → 重开对话），绝不「先整理好等连上再补」，也不会假装写入成功。
 
@@ -106,7 +106,7 @@ skill/notes-mcp/
 ├─ SKILL.md                       调度规则：MCP 接入检查、铁律、主流程、意图分流、写作约定
 ├─ INSTALL.md                     安装说明（给 agent 照做的那种）
 ├─ references/
-│  ├─ mcp-tools.md                19 个工具的实测行为、参数上限、能力边界
+│  ├─ mcp-tools.md                18 个工具的实测行为、参数上限、能力边界
 │  ├─ note-templates.md           8 套模板（仓库/文章/产品/方案/代码/故障/想法/SOP）
 │  ├─ category-rules.md           分类默认「未分类」、标签规范、同义词
 │  ├─ deduplication.md            URL 规范化、GitHub 身份识别、批内判重
@@ -288,7 +288,6 @@ DELETE /api/links              ?source=&target=&relation=
 GET    /api/relation-types      关联类型（带 used 计数）
 POST   /api/relation-types      { label, reverse_label } 新增自定义类型
 DELETE /api/relation-types/:key 删除（`related` 禁删；被关联使用中的会返回 in_use）
-GET    /api/graph              ?id=&depth=1|2&limit=
 GET    /api/stats              知识库统计
 GET    /api/insights           ?kind=orphans|broken|duplicates|all
 GET    /api/tags               标签 / 分类目录（带计数）

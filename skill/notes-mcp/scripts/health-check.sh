@@ -83,7 +83,7 @@ for t in d.get("result",{}).get("tools",[]): print(t["name"])
   fi
   echo "[2/3] ✓ 工具齐全（$(printf '%s\n' "$NAMES" | wc -l | tr -d ' ') 个）：$(printf '%s' "$NAMES" | tr '\n' ' ')"
   if printf '%s\n' "$NAMES" | grep -qx "search_notes_advanced"; then
-    echo "       服务端 2.0：全文搜索 / 关联 / 图谱 / 统计可用"
+    echo "       服务端 2.0：全文搜索 / 关联 / 统计可用"
   else
     echo "       服务端 1.x：只有基础工具，新能力不可用"
   fi
