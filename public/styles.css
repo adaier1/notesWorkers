@@ -2038,19 +2038,36 @@ input, select, textarea { font-family: inherit; }
 .tag-pick-item {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 4px;
   min-width: 0;
-  padding: 8px 10px;
-  border: 0;
+  padding: 4px 6px 4px 10px;
   border-radius: 8px;
-  background: none;
-  text-align: left;
-  cursor: pointer;
   transition: 0.12s;
 }
 .tag-pick-item:hover { background: var(--soft); }
 .tag-pick-item.is-on { background: var(--active); }
-.tag-pick-item.is-new { color: var(--link); }
+.tag-pick-item.is-new {
+  color: var(--link);
+  cursor: pointer;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+}
+.tp-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
 .tp-check { flex: 0 0 13px; width: 13px; color: var(--link); font-size: calc(10px * var(--fs)); opacity: 0; }
 .tag-pick-item.is-on .tp-check,
 .tag-pick-item.is-new .tp-check { opacity: 1; }
@@ -2065,8 +2082,50 @@ input, select, textarea { font-family: inherit; }
   color: var(--ink-2);
 }
 .tag-pick-item.is-on .tp-name { color: var(--ink); }
-.tp-count { flex: 0 0 auto; font-size: calc(10px * var(--fs)); color: var(--muted-2); font-variant-numeric: tabular-nums; }
+.tp-end {
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+}
+.tp-count {
+  grid-area: 1 / 1;
+  font-size: calc(10px * var(--fs));
+  color: var(--muted-2);
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+  transition: opacity 0.12s;
+}
+.tp-del {
+  grid-area: 1 / 1;
+  position: relative;
+  z-index: 1;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--muted-2);
+  font-size: calc(13px * var(--fs));
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+  transition: 0.12s;
+}
+.tag-pick-item:hover .tp-count { opacity: 0; }
+.tag-pick-item:hover .tp-del,
+.tp-del:focus-visible { opacity: 1; pointer-events: auto; }
+.tp-del:hover { color: var(--danger); background: #fbe9ec; }
 .tag-pick-empty { grid-column: 1 / -1; margin: 16px 0; text-align: center; font-size: calc(11.5px * var(--fs)); color: var(--muted-2); }
+@media (hover: none) {
+  .tag-pick-item .tp-count { display: none; }
+  .tag-pick-item .tp-del { opacity: 1; pointer-events: auto; }
+}
 .link-split { flex: 1; min-height: 0; min-width: 0; display: flex; }
 .link-folders {
   flex: 0 0 216px;

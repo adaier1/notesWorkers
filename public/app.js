@@ -1530,12 +1530,17 @@ function renderTagModal() {
 
   const rows = items.map(({ t, c }) => {
     const on = chosen.includes(t.id);
-    return `<button type="button" class="tag-pick-item ${on ? 'is-on' : ''}" data-tag-toggle="${t.id}" role="option" aria-selected="${on ? 'true' : 'false'}">
-      <span class="tp-check" aria-hidden="true">✓</span>
-      <span class="tp-dot" style="--hue:${Number(t.hue) || 220}"></span>
-      <span class="tp-name">#${esc(t.name)}</span>
-      <span class="tp-count">${c}</span>
-    </button>`;
+    return `<div class="tag-pick-item ${on ? 'is-on' : ''}">
+      <button type="button" class="tp-main" data-tag-toggle="${t.id}" role="option" aria-selected="${on ? 'true' : 'false'}">
+        <span class="tp-check" aria-hidden="true">✓</span>
+        <span class="tp-dot" style="--hue:${Number(t.hue) || 220}"></span>
+        <span class="tp-name">#${esc(t.name)}</span>
+      </button>
+      <span class="tp-end">
+        <span class="tp-count" title="${c} 篇笔记使用">${c}</span>
+        <button type="button" class="tp-del" data-tag-del="${t.id}" title="删除标签「${esc(t.name)}」" aria-label="删除标签「${esc(t.name)}」">×</button>
+      </span>
+    </div>`;
   });
 
   const exact = q && state.tags.some((t) => String(t.name).trim().toLowerCase() === ql);
@@ -1594,6 +1599,35 @@ async function createTagInModal(name) {
   const input = $('#tagPickSearch');
   if (input) input.value = '';
   renderTagModal();
+}
+
+/* 从标签库直接删除：服务端会把这个标签从所有笔记上摘掉 */
+async function deleteTagFromLibrary(id) {
+  if (!tagModal) return;
+  const tag = state.tags.find((t) => t.id === id);
+  if (!tag) return;
+  const mode = tagModal.mode;
+  try {
+    const res = await api(`/tags/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    const drop = (arr) => (Array.isArray(arr) ? arr.filter((t) => t !== id) : arr);
+    state.tags = state.tags.filter((t) => t.id !== id);
+    state.notes.forEach((n) => {
+      n.tags = drop(n.tags);
+    });
+    if (state.note) state.note.tags = drop(state.note.tags);
+    if (state.draft) state.draft.tags = drop(state.draft.tags);
+    if (mode === 'note') {
+      await loadData({ silent: true });
+    } else {
+      renderTagPicker();
+      renderNav();
+    }
+    const affected = Number(res?.affected) || 0;
+    toast(affected ? `已删除标签「${tag.name}」，${affected} 篇笔记同步移除` : `已删除标签「${tag.name}」`);
+    if (tagModal) renderTagModal();
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
 }
 
 /* ------------------------- 分类 / 类型 / 状态：自绘下拉 ------------------------- */
@@ -2859,6 +2893,11 @@ function bindEvents() {
     tagModalEl.addEventListener('click', (e) => {
       if (e.target.closest('[data-tag-close]')) {
         closeTagModal();
+        return;
+      }
+      const del = e.target.closest('[data-tag-del]');
+      if (del) {
+        deleteTagFromLibrary(del.dataset.tagDel);
         return;
       }
       const row = e.target.closest('[data-tag-toggle]');
