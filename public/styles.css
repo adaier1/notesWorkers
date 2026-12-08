@@ -2409,17 +2409,18 @@ mark {
   margin-left: auto;
   width: 22px;
   height: 22px;
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
   border: 1px dashed var(--line-2);
   border-radius: 7px;
   background: none;
   color: var(--muted);
-  font-size: calc(13px * var(--fs));
-  line-height: 1;
   cursor: pointer;
   transition: 0.12s;
 }
+.link-add-btn svg { width: 12px; height: 12px; }
 .link-add-btn:hover { border-color: var(--muted-2); color: var(--ink-2); }
 .link-rel {
   font-style: normal;

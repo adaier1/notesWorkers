@@ -53,6 +53,7 @@ const ARROW_UP = svg('<path d="m6 14 6-6 6 6"/>');
 const ARROW_DOWN = svg('<path d="m6 10 6 6 6-6"/>');
 const ICON_X = svg('<path d="m7 7 10 10M17 7 7 17"/>');
 const ICON_CHEV = svg('<path d="m6 9 6 6 6-6"/>');
+const ICON_PLUS = svg('<path d="M12 5.5v13M5.5 12h13"/>');
 
 const ICON_KEYS = Object.keys(ICONS);
 const ICON_HUE = { inbox: 218, folder: 262, calendar: 200, code: 228, bulb: 38, book: 158, layers: 280, file: 210, tag: 330, check: 150, archive: 20, grid: 225, star: 40 };
@@ -2087,7 +2088,7 @@ function noteLinksHTML(n) {
   return `<section class="note-links" id="noteLinks">
       <div class="note-links-head">
         ${ICON_LINK}<span>关联笔记</span>
-        <button class="link-add-btn" data-act="pick-link" title="手动关联另一篇笔记">＋</button>
+        <button class="link-add-btn" data-act="pick-link" title="手动关联另一篇笔记">${ICON_PLUS}</button>
       </div>
       ${
         loading
