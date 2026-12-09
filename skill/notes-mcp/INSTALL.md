@@ -1,6 +1,6 @@
 # notes-mcp 安装说明（给 agent 看的）
 
-这份文档写给 agent：用户把本文件丢给你，照做就能装完，全程不需要用户手动敲命令。
+这份文档写给 agent：用户把本文件丢给你，照做就能装完，安装部分不用用户敲命令（唯一需要用户动手的是第 5 步从应用里复制那条带密钥的 MCP 地址）。
 
 - 目标：把 `notes-mcp`（2.0）装成这台机器上可复用的技能。
 - **不绑定某个 agent**：一个技能就是「一个含 `SKILL.md` 的目录 + 同级 `references/` `scripts/` `config/`」。装到哪个父目录，取决于你（agent）自己是谁 —— 见第 1 节，别照抄本文档里的示例路径。
@@ -60,7 +60,14 @@ DEST=<第 1 步选定的目录>
 ls "$DEST/SKILL.md"
 ```
 
-- 存在：问用户「覆盖更新 / 跳过」。覆盖前先备份整个目录（`mv "$DEST" "$DEST.bak-$(date +%Y%m%d)"`），不要直接删 —— 用户可能在里面改过分类规则。
+PowerShell 等价：`Test-Path (Join-Path $dest 'SKILL.md')`。
+
+- 存在：问用户「覆盖更新 / 跳过」。覆盖前先备份整个目录，不要直接删 —— 用户可能在里面改过分类规则：
+
+  ```bash
+  mv "$DEST" "$DEST.bak-$(date +%Y%m%d-%H%M%S)"   # 带时分秒，同一天装两次也不会撞目录
+  ```
+
 - 不存在：直接装。
 
 ## 3. 下载
@@ -103,6 +110,7 @@ echo "fail=$fail"
 **PowerShell**（`$dest` 换成实际路径）
 
 ```powershell
+[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12   # Win PowerShell 5.1 默认可能握手失败，先开 TLS 1.2
 $base = 'https://raw.githubusercontent.com/adaier1/notesWorkers/main/skill/notes-mcp'
 $dest = Join-Path $env:USERPROFILE '.workbuddy\skills\notes-mcp'   # ← 占位符，改成第 1 步选定的目录
 $files = @(
@@ -125,13 +133,24 @@ Write-Output "fail=$fail"
 
 某个文件 404 时不要猜路径，把文件名报给用户 —— 通常是分支不是 `main`，或技能目录改过名。
 
+**整目录替代方案**（逐个 curl 失败、或想要一次拿全时用；会连 INSTALL.md 一起拿到，文件数变成 15）：
+
+```bash
+git clone --depth 1 https://github.com/adaier1/notesWorkers.git /tmp/notesWorkers-src \
+  && cp -r /tmp/notesWorkers-src/skill/notes-mcp/. "$DEST"/
+chmod +x "$DEST/scripts/"*.sh 2>/dev/null || true
+```
+
+`chmod` 单独一行：它失败（比如 Windows 上没有可执行位概念）不该把 clone / 复制的失败一起吞掉。
+
 ## 4. 校验
 
 ```bash
 DEST=<第 1 步选定的目录>
-find "$DEST" -type f | wc -l          # 应为 15（不含 INSTALL.md 时 14）
+find "$DEST" -type f | wc -l          # 应为 14（第 3 节的下载清单就是 14 个；若把 INSTALL.md 也留在里面，是 15）
 head -4 "$DEST/SKILL.md"              # 应看到 name: notes-mcp 与 description
 grep -c '^## ' "$DEST/SKILL.md"       # 应 ≥ 5，太少说明下到了 404 页面
+bash -n "$DEST/scripts/check-mcp.sh" && bash -n "$DEST/scripts/health-check.sh"   # 语法检查；下到的是 HTML 页会在这里报错
 ```
 
 检查点：
@@ -139,7 +158,8 @@ grep -c '^## ' "$DEST/SKILL.md"       # 应 ≥ 5，太少说明下到了 404 �
 - `SKILL.md` 第一行是 `---`，且含 `name: notes-mcp`。
 - `references/` 下有 8 个 `.md`，`scripts/` 下有 3 个文件，`config/` 下有 2 个 `.json`。
 - 每个文件大小都不为 0；没有多出来的 `*.html`、`*.txt`。
-- 可选：`python "$DEST/scripts/validate-note.py" - <<< '{}'` 应报「缺 title」，说明脚本能跑。
+- 可选（bash / Git Bash）：`python "$DEST/scripts/validate-note.py" - <<< '{}'` 应报「缺 title」，说明脚本能跑。
+  PowerShell 没有 `<<<`，改用：`'{}' | python "$DEST/scripts/validate-note.py"`（Windows 上 `python` 也可能是 `py`，按机器上的实际命令换）。
 
 ## 5. 连笔记库（不做这步，技能不会干活）
 
@@ -151,9 +171,34 @@ grep -c '^## ' "$DEST/SKILL.md"       # 应 ≥ 5，太少说明下到了 404 �
 NOTES_MCP_URL='https://<域名>/mcp?key=<密钥>' bash "<DEST>/scripts/health-check.sh"
 ```
 
+Windows 下这条（以及 §4 的 `bash -n`）在 Git Bash 里跑；PowerShell 不支持 `变量=值 命令` 这种前置赋值，等价写法是：
+
+```powershell
+$env:NOTES_MCP_URL = 'https://<域名>/mcp?key=<密钥>'
+bash "$dest/scripts/health-check.sh"
+```
+
 - 退出码 `0`，三段都打勾（握手 / 核心四件套 / 只读调用）：通了，可以写。脚本会顺手报版本：2.0 会用新工具，1.x 走降级路径，**两种都能正常收录**，1.x 只是没有全文搜索 / 反链 / 体检。
 - 退出码 `1`：地址或密钥不对，或核心工具缺失（部署残缺），让用户回设置页重新生成地址 / 重新部署 Worker。
 - 退出码 `2`：缺 `curl` 或没传地址。
+
+要贴进客户端配置时用这段（`mcpServers` 里加一项，键名随意；**传输类型必须选 Streamable HTTP**，选成 SSE 会一直「连接中」）：
+
+```json
+{
+  "mcpServers": {
+    "notes": {
+      "type": "http",
+      "url": "https://<域名>/mcp?key=<密钥>"
+    }
+  }
+}
+```
+
+- 不同客户端对 `type` 的叫法不同：`http` / `streamable-http` / `streamableHttp` 都有，写之前先看客户端文档；本质是「不要 SSE、也不要裸 command」。
+- 有些客户端不允许 URL 带 `key`，那就改成请求头：`"headers": { "Authorization": "Bearer <密钥>" }`（服务端两种都认）。
+- WorkBuddy 的配置在 `~/.workbuddy/mcp.json`，写进去之后还要在连接器管理页点一次「信任」，否则不会加载。
+- 配完**必须重开一轮会话**才生效，配置改完不重启等于没改。
 
 用户暂时不给地址也行，跳过这步，等真要写笔记时再连。**但要知道后果**：没连上时技能会停在「第 0 步」让你先接入 MCP，不会硬写、也不会假装写成功 —— 这是有意的，不是装坏了。
 
@@ -170,7 +215,7 @@ NOTES_MCP_URL='https://<域名>/mcp?key=<密钥>' bash "<DEST>/scripts/health-ch
 
 两三行，别贴日志，**必须写清实际装到了哪个路径**（别只说「装好了」）：
 
-> 已装 notes-mcp 2.0 到 `<实际路径>`（14 个文件校验通过）；MCP 连通性检查通过（或：未提供地址，暂未检查）。
+> 已装 notes-mcp 2.0 到 `<实际路径>`（逐个下载 14 个文件 / 整目录克隆 15 个，校验通过）；MCP 连通性检查通过（或：未提供地址，暂未检查）。
 > 除了「记一下这个链接」，现在还支持查笔记、补全旧笔记、查重、整理标签、批量导入。需要重启会话 / 重新加载技能才会生效。
 
 ## 升级到 2.0 的注意点
@@ -183,7 +228,8 @@ NOTES_MCP_URL='https://<域名>/mcp?key=<密钥>' bash "<DEST>/scripts/health-ch
 
 ```bash
 DEST=<当初装的那个目录>
+ls "$DEST/SKILL.md"        # 先确认路径确实指向技能目录，再删
 rm -rf "$DEST"
 ```
 
-不影响笔记库本身，数据都在 Cloudflare D1 里。
+只删技能文件，不影响笔记库本身 —— 数据都在 Cloudflare D1 里，删完重装照样能读到。
