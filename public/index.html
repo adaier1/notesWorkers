@@ -66,6 +66,7 @@
             <input id="search" type="search" placeholder="搜索标题、正文、摘要…" autocomplete="off" />
             <kbd>⌘K</kbd>
           </label>
+          <span class="search-sep" aria-hidden="true"></span>
           <button class="search-go" type="submit">搜索</button>
         </form>
 
@@ -82,10 +83,11 @@
         <div class="page-head">
           <div>
             <h1 id="pageTitle">全部笔记</h1>
-            <p class="page-sub" id="pageSub"></p>
           </div>
-          <button class="btn-dark" id="newNoteBtn">＋ 新建笔记</button>
+          <button class="btn-dark capsule" id="newNoteBtn">＋ 新建笔记</button>
         </div>
+
+        <div class="stat-strip" id="statStrip"></div>
 
         <div class="tabs-row">
           <div class="tabs" id="sorts"></div>
@@ -323,6 +325,34 @@
       <div class="modal-foot">
         <span class="modal-hint" id="tagModalHint"></span>
         <button class="btn-dark" data-tag-close>完成</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 分类：与标签弹窗同尺寸 -->
+  <div class="modal" id="catModal" hidden>
+    <div class="modal-mask" data-cat-close></div>
+    <div class="modal-card tag-modal-card" role="dialog" aria-modal="true" aria-labelledby="catModalTitle" tabindex="-1">
+      <div class="modal-head">
+        <div class="modal-titles">
+          <h2 id="catModalTitle">分类</h2>
+          <p>搜索已有分类，点一下挂到笔记上，再点取消；悬停数字可删除分类。</p>
+        </div>
+        <button class="modal-x" data-cat-close title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body tag-body">
+        <div class="tag-panel">
+          <input id="catPickSearch" class="tag-search" type="text" placeholder="搜索分类…" autocomplete="off" />
+          <div class="tag-pick-list" id="catPickList" role="listbox" aria-multiselectable="true"></div>
+        </div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="modal-hint" id="catModalHint"></span>
+        <button class="btn-dark" data-cat-close>完成</button>
       </div>
     </div>
   </div>

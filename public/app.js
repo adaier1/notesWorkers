@@ -270,13 +270,10 @@ function currentLabel() {
 }
 
 function renderHead() {
-  const total = state.notes.length;
-  const words = state.notes.reduce((sum, n) => sum + (n.word_count || 0), 0);
   const label = currentLabel();
   const note = state.route === 'detail' ? noteById(state.currentId) : null;
 
   $('#pageTitle').textContent = label;
-  $('#pageSub').textContent = `${total} 篇笔记 · ${state.categories.length} 个分类 · ${state.tags.length} 个标签 · 合计 ${fmtNum(words)} 字`;
 
   let crumb = label;
   if (state.route === 'settings') crumb = '设置';
@@ -286,6 +283,33 @@ function renderHead() {
   $('#crumb').title = crumb;
 
   $('#settingsBtn').classList.toggle('is-active', state.route === 'settings');
+}
+
+/* 列表页顶部的四格统计胶囊：一整块白卡，中间用发丝线分栏 */
+function renderStatStrip() {
+  const box = $('#statStrip');
+  if (!box) return;
+  const weekAgo = Date.now() - 7 * 24 * 3600 * 1000;
+  const week = state.notes.filter((n) => {
+    const t = Date.parse(n.created_at || '');
+    return !Number.isNaN(t) && t >= weekAgo;
+  }).length;
+  const words = state.notes.reduce((sum, n) => sum + (n.word_count || 0), 0);
+  const cells = [
+    ['近 7 天新增', fmtNum(week), '按创建时间'],
+    ['笔记总数', fmtNum(state.notes.length), '含草稿与归档'],
+    ['分类 · 标签', `${state.categories.length} · ${state.tags.length}`, '导航里可增删'],
+    ['合计字数', fmtNum(words), '按正文统计'],
+  ];
+  box.innerHTML = cells
+    .map(
+      ([label, value, note]) => `<div class="stat-cell">
+        <span class="stat-label">${label}</span>
+        <b class="stat-value">${value}</b>
+        <span class="stat-note">${note}</span>
+      </div>`,
+    )
+    .join('');
 }
 
 /* --------------------------------- 导航 ---------------------------------- */
@@ -592,6 +616,7 @@ function visibleNotes() {
 }
 
 function renderGrid() {
+  renderStatStrip();
   if (isSearchActive()) {
     renderSearchResults();
     return;
@@ -922,7 +947,6 @@ function renderDetailView() {
     }
     el.innerHTML = readHTML(note);
     buildToc();
-    bindSidePick();
   }
   if (!keepScrollOnRender) $('#content').scrollTop = 0;
 }
@@ -970,8 +994,6 @@ let sideFold = (() => {
     return {};
   }
 })();
-/* 当前展开的「加标签 / 加分类」小面板：{ kind: 'tag' | 'cat', q } */
-let sidePick = null;
 
 function saveSideFold() {
   try {
@@ -993,7 +1015,7 @@ function sideChipsHTML(kind, n) {
   const addBtn =
     kind === 'tag'
       ? '<button class="side-chip-add" data-tag-open title="添加标签" aria-label="添加标签">＋</button>'
-      : `<button class="side-chip-add" data-chip-add="${kind}" title="添加分类" aria-label="添加分类">＋</button>`;
+      : '<button class="side-chip-add" data-cat-open title="添加分类" aria-label="添加分类">＋</button>';
   if (kind === 'tag') {
     const list = (n.tags || []).map(tagById).filter(Boolean);
     const chips = list
@@ -1008,73 +1030,6 @@ function sideChipsHTML(kind, n) {
   return (chips || '<span class="side-chip-empty">未分类</span>') + addBtn;
 }
 
-/* 一行候选：左边勾选位（未选中留空占位，保证名字左对齐）+ 名字 + 右侧数量 */
-function sidePickRow({ attr, id, label, count, on, isNew }) {
-  const cls = ['side-pick-item', on ? 'is-on' : '', isNew ? 'new' : ''].filter(Boolean).join(' ');
-  const data = isNew ? attr : `${attr}="${id}"`;
-  return `<button type="button" class="${cls}" ${data} role="option" aria-selected="${on ? 'true' : 'false'}">
-      <span class="sp-check" aria-hidden="true">${isNew ? '＋' : '✓'}</span>
-      <span class="sp-name">${label}</span>
-      ${count == null ? '' : `<span class="sp-count">${count}</span>`}
-    </button>`;
-}
-
-/* 小面板里的候选列表：全部列出，已挂上的打勾（再点一次取消）；标签还能拿输入框里的字新建 */
-function sidePickListHTML(kind, q) {
-  const note = noteById(state.currentId);
-  if (!note) return '';
-  const text = q.trim();
-  const ql = text.toLowerCase();
-  const hit = (name) => !ql || String(name).toLowerCase().includes(ql);
-
-  if (kind === 'tag') {
-    const chosen = note.tags || [];
-    const items = state.tags.filter((t) => hit(t.name));
-    const exact = state.tags.some((t) => String(t.name).trim().toLowerCase() === ql);
-    const parts = items.map((t) => {
-      const count = state.notes.filter((n) => (n.tags || []).includes(t.id)).length;
-      return sidePickRow({
-        attr: 'data-tag-on',
-        id: t.id,
-        label: `#${esc(t.name)}`,
-        count,
-        on: chosen.includes(t.id),
-      });
-    });
-    // 「新建」放最后：输入 py 时回车先落到已有的 #Python，而不是造一个同名新标签
-    if (text && !exact) {
-      parts.push(sidePickRow({ attr: 'data-tag-new="1"', label: `新建「${esc(text)}」`, isNew: true }));
-    }
-    if (!parts.length) parts.push('<div class="side-pick-empty">还没有标签，输入名字即可新建</div>');
-    return parts.join('');
-  }
-
-  const chosen = catIdsOf(note);
-  const items = state.categories.filter((c) => hit(c.name));
-  if (!items.length) return '<div class="side-pick-empty">还没有分类，可在「编辑导航」里新建</div>';
-  return items
-    .map((c) => {
-      const count = state.notes.filter((n) => catIdsOf(n).includes(c.id)).length;
-      return sidePickRow({ attr: 'data-cat-on', id: c.id, label: esc(c.name), count, on: chosen.includes(c.id) });
-    })
-    .join('');
-}
-
-function sidePickHTML(kind) {
-  const open = !!sidePick && sidePick.kind === kind;
-  const q = open ? sidePick.q || '' : '';
-  return `<div class="side-pick"${open ? '' : ' hidden'}>
-      <input class="side-pick-input" type="text" spellcheck="false" autocomplete="off"
-        placeholder="${kind === 'tag' ? '搜索或新建标签…' : '搜索分类…'}" value="${esc(q)}" />
-      <div class="side-pick-list" role="listbox" aria-multiselectable="true">${open ? sidePickListHTML(kind, q) : ''}</div>
-      <div class="side-pick-foot">
-        <span>移动 <kbd>↑</kbd><kbd>↓</kbd></span>
-        <span>选中 <kbd>↵</kbd></span>
-        <span>关闭 <kbd>ESC</kbd></span>
-      </div>
-    </div>`;
-}
-
 function sideSecHTML(kind, title, n) {
   const folded = !!sideFold[kind];
   return `<section class="side-sec">
@@ -1083,101 +1038,8 @@ function sideSecHTML(kind, title, n) {
       </button>
       <div class="side-sec-body"${folded ? ' hidden' : ''}>
         <div class="side-chips">${sideChipsHTML(kind, n)}</div>
-        ${sidePickHTML(kind)}
       </div>
     </section>`;
-}
-
-/* 只重画详情页，别把阅读位置甩回顶部 */
-function rerenderDetail() {
-  if (state.route !== 'detail') return;
-  const box = $('#content');
-  const sc = box ? box.scrollTop : 0;
-  keepScrollOnRender = true;
-  try {
-    renderRoute();
-  } finally {
-    keepScrollOnRender = false;
-  }
-  if (box) box.scrollTop = sc;
-}
-
-/* 面板里的候选行：键盘高亮走 sidePick.idx，回车选它，↑↓ 循环移动 */
-function pickRows() {
-  const list = document.querySelector('.side-pick:not([hidden]) .side-pick-list');
-  return list ? Array.from(list.querySelectorAll('.side-pick-item')) : [];
-}
-
-function syncPickActive(scrollToIt = false) {
-  const rows = pickRows();
-  if (!rows.length || !sidePick) return;
-  const idx = Math.max(0, Math.min(Number(sidePick.idx) || 0, rows.length - 1));
-  sidePick.idx = idx;
-  rows.forEach((el, i) => el.classList.toggle('is-active', i === idx));
-  if (scrollToIt) rows[idx].scrollIntoView({ block: 'nearest' });
-}
-
-/* 小面板里的输入框每次重画都是新节点，绑事件放在渲染之后 */
-function bindSidePick() {
-  const panel = document.querySelector('.side-pick:not([hidden])');
-  if (!panel) return;
-  const input = panel.querySelector('.side-pick-input');
-  const list = panel.querySelector('.side-pick-list');
-  if (!input || !list) return;
-
-  input.addEventListener('input', () => {
-    if (!sidePick) return;
-    sidePick.q = input.value;
-    sidePick.idx = 0;
-    list.innerHTML = sidePickListHTML(sidePick.kind, input.value);
-    syncPickActive();
-  });
-
-  // 鼠标划过哪一行，键盘高亮就跟到哪一行，回车才不会选错
-  list.addEventListener('mouseover', (e) => {
-    const row = e.target.closest('.side-pick-item');
-    if (!row || !sidePick) return;
-    const idx = pickRows().indexOf(row);
-    if (idx >= 0 && idx !== sidePick.idx) {
-      sidePick.idx = idx;
-      syncPickActive();
-    }
-  });
-
-  input.addEventListener('keydown', (e) => {
-    if (!sidePick) return;
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      e.stopPropagation();
-      sidePick = null;
-      rerenderDetail();
-      return;
-    }
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const rows = pickRows();
-      if (!rows.length) return;
-      const step = e.key === 'ArrowDown' ? 1 : -1;
-      sidePick.idx = ((Number(sidePick.idx) || 0) + step + rows.length) % rows.length;
-      syncPickActive(true);
-      return;
-    }
-    if (e.key === 'Enter') {
-      e.preventDefault();
-      const rows = pickRows();
-      const row = rows[sidePick.idx] || rows[0];
-      if (row) row.click();
-    }
-  });
-  input.focus();
-  input.setSelectionRange(input.value.length, input.value.length);
-  syncPickActive();
-}
-
-function closeSidePick() {
-  if (!sidePick) return;
-  sidePick = null;
-  rerenderDetail();
 }
 
 function toggleSideFold(kind) {
@@ -1189,35 +1051,12 @@ function toggleSideFold(kind) {
   if (head) head.setAttribute('aria-expanded', folded ? 'false' : 'true');
   if (!body) return;
   body.hidden = folded;
-  // 收起时顺手把没提交的「加标签」面板关掉，下次展开是干净状态
-  if (folded && sidePick && sidePick.kind === kind) {
-    sidePick = null;
-    const picker = body.querySelector('.side-pick');
-    if (picker) picker.hidden = true;
-  }
 }
 
-function toggleSidePick(kind) {
-  const same = !!sidePick && sidePick.kind === kind;
-  if (same) {
-    sidePick = null;
-    rerenderDetail();
-    return;
-  }
-  sidePick = { kind, q: '', idx: 0 };
-  if (sideFold[kind]) {
-    sideFold[kind] = false;
-    saveSideFold();
-  }
-  rerenderDetail();
-}
-
-/* 改标签 / 分类都只 PATCH 这两个字段，服务端其余字段原样保留。
-   keepPick：面板开着时连续勾选，别每次点完就关掉 */
-async function patchNoteFields(id, patch, okMsg, { keepPick = false } = {}) {
+/* 改标签 / 分类都只 PATCH 这两个字段，服务端其余字段原样保留 */
+async function patchNoteFields(id, patch, okMsg) {
   try {
     await api(`/notes/${id}`, { method: 'PATCH', body: patch });
-    if (!keepPick) sidePick = null;
     await loadData({ silent: true });
     if (okMsg) toast(okMsg);
   } catch (e) {
@@ -1231,28 +1070,19 @@ function toggleTagOnNote(id, tagId) {
   if (!note) return;
   const has = (note.tags || []).includes(tagId);
   const tags = has ? (note.tags || []).filter((t) => t !== tagId) : [...(note.tags || []), tagId];
-  return patchNoteFields(id, { tags }, has ? '已移除标签' : '已添加标签', { keepPick: true });
-}
-
-function toggleCatOnNote(id, catId) {
-  const note = noteById(id);
-  if (!note) return;
-  const ids = catIdsOf(note);
-  const has = ids.includes(catId);
-  const next = has ? ids.filter((c) => c !== catId) : [...ids, catId];
-  return patchNoteFields(id, { category_ids: next }, has ? '已移除分类' : '已添加分类', { keepPick: true });
+  return patchNoteFields(id, { tags }, has ? '已移除标签' : '已添加标签');
 }
 
 function removeTagFromNote(id, tagId) {
   const note = noteById(id);
   if (!note) return;
-  return patchNoteFields(id, { tags: (note.tags || []).filter((t) => t !== tagId) }, '已移除标签', { keepPick: !!sidePick });
+  return patchNoteFields(id, { tags: (note.tags || []).filter((t) => t !== tagId) }, '已移除标签');
 }
 
 function removeCatFromNote(id, catId) {
   const note = noteById(id);
   if (!note) return;
-  return patchNoteFields(id, { category_ids: catIdsOf(note).filter((c) => c !== catId) }, '已移除分类', { keepPick: !!sidePick });
+  return patchNoteFields(id, { category_ids: catIdsOf(note).filter((c) => c !== catId) }, '已移除分类');
 }
 
 async function createTagOnNote(id, name) {
@@ -1262,7 +1092,7 @@ async function createTagOnNote(id, name) {
     const { tag } = await api('/tags', { method: 'POST', body: { name: clean, hue: Math.floor(Math.random() * 360) } });
     state.tags.push(tag);
     const note = noteById(id);
-    await patchNoteFields(id, { tags: [...(note?.tags || []), tag.id] }, '已新建并添加标签', { keepPick: true });
+    await patchNoteFields(id, { tags: [...(note?.tags || []), tag.id] }, '已新建并添加标签');
   } catch (e) {
     if (e.message !== 'unauthorized') toast(e.message, true);
   }
@@ -1497,10 +1327,7 @@ function openTagModal() {
   else return;
   const m = $('#tagModal');
   if (!m) return;
-  if (sidePick) {
-    sidePick = null;
-    rerenderDetail();
-  }
+  closeCatModal();
   m.hidden = false;
   document.body.classList.add('modal-open');
   const input = $('#tagPickSearch');
@@ -1629,6 +1456,90 @@ async function deleteTagFromLibrary(id) {
   } catch (e) {
     if (e.message !== 'unauthorized') toast(e.message, true);
   }
+}
+
+/* 分类弹窗：和标签弹窗同一套骨架、同一个尺寸（.tag-modal-card），只服务详情页右栏的「＋」 */
+let catModal = null; // { noteId, q }
+
+function catModalChosen() {
+  const note = catModal ? noteById(catModal.noteId) : null;
+  return note ? catIdsOf(note) : [];
+}
+
+function openCatModal() {
+  if (state.route !== 'detail' || !state.currentId) return;
+  catModal = { noteId: state.currentId, q: '' };
+  const m = $('#catModal');
+  if (!m) return;
+  closeTagModal(); // 两个弹窗互斥，别叠在一起
+  m.hidden = false;
+  document.body.classList.add('modal-open');
+  const input = $('#catPickSearch');
+  if (input) input.value = '';
+  renderCatModal();
+  setTimeout(() => input?.focus(), 60);
+}
+
+function closeCatModal() {
+  const m = $('#catModal');
+  if (m) m.hidden = true;
+  catModal = null;
+  const stillOpen = [...document.querySelectorAll('.modal')].some((el) => !el.hidden);
+  if (!stillOpen) document.body.classList.remove('modal-open');
+}
+
+function renderCatModal() {
+  const list = $('#catPickList');
+  if (!catModal || !list) return;
+  const chosen = catModalChosen();
+  const q = (catModal.q || '').trim();
+  const ql = q.toLowerCase();
+  const countOf = (id) => state.notes.filter((n) => catIdsOf(n).includes(id)).length;
+  const items = state.categories
+    .filter((c) => !ql || String(c.name).toLowerCase().includes(ql))
+    .map((c) => ({ c, n: countOf(c.id) }))
+    .sort((a, b) => b.n - a.n || String(a.c.name).localeCompare(String(b.c.name), 'zh'));
+
+  const rows = items.map(({ c, n }) => {
+    const on = chosen.includes(c.id);
+    return `<div class="tag-pick-item ${on ? 'is-on' : ''}">
+      <button type="button" class="tp-main" data-cat-toggle="${c.id}" role="option" aria-selected="${on ? 'true' : 'false'}">
+        <span class="tp-check" aria-hidden="true">✓</span>
+        <span class="tp-dot" style="--hue:${ICON_HUE[c.icon] ?? 262}"></span>
+        <span class="tp-name">${esc(c.name)}</span>
+      </button>
+      <span class="tp-end">
+        <span class="tp-count" title="${n} 篇笔记使用">${n}</span>
+        <button type="button" class="tp-del" data-cat-del="${c.id}" title="删除分类「${esc(c.name)}」" aria-label="删除分类「${esc(c.name)}」">×</button>
+      </span>
+    </div>`;
+  });
+
+  list.innerHTML =
+    rows.join('') || '<div class="tag-pick-empty">还没有分类，可在左栏「编辑导航」里新建</div>';
+  const hint = $('#catModalHint');
+  if (hint) hint.textContent = `已选 ${chosen.length} 个 · 共 ${state.categories.length} 个分类`;
+}
+
+async function toggleCatInModal(id) {
+  if (!catModal) return;
+  const note = noteById(catModal.noteId);
+  if (!note) return;
+  const ids = catIdsOf(note);
+  const has = ids.includes(id);
+  if (!has && ids.length >= MAX_CATS) {
+    toast(`最多选 ${MAX_CATS} 个分类`, true);
+    return;
+  }
+  const next = has ? ids.filter((c) => c !== id) : [...ids, id];
+  await patchNoteFields(catModal.noteId, { category_ids: next }, has ? '已移除分类' : '已添加分类');
+  if (catModal) renderCatModal();
+}
+
+/* 直接从分类库里删掉：复用「编辑导航」里的同一套确认 + 删除流程 */
+async function deleteCatInModal(id) {
+  await removeItem('cat', id);
+  if (catModal) renderCatModal();
 }
 
 /* ------------------------- 分类 / 类型 / 状态：自绘下拉 ------------------------- */
@@ -1790,7 +1701,6 @@ function goList() {
   state.route = 'list';
   state.currentId = null;
   state.draft = null;
-  sidePick = null;
   renderRoute();
 }
 
@@ -1800,7 +1710,6 @@ function openNote(id) {
   state.currentId = id;
   state.draft = null;
   state.note = null;
-  sidePick = null;
   renderRoute();
   // 正文与关联按需拉取（列表里只有摘要）
   loadNote(id);
@@ -1847,7 +1756,6 @@ async function startEdit() {
   state.draft = { ...n, tags: [...(n.tags || [])], category_ids: [...catIdsOf(n)] };
   state.route = 'edit';
   state.tab = 'write';
-  sidePick = null;
   renderRoute();
   setTimeout(() => $('#noteTitle')?.focus(), 60);
 }
@@ -2925,6 +2833,37 @@ function bindEvents() {
     });
   }
 
+  // 分类弹窗（与标签弹窗同一套交互）
+  const catModalEl = $('#catModal');
+  if (catModalEl) {
+    catModalEl.addEventListener('click', (e) => {
+      if (e.target.closest('[data-cat-close]')) {
+        closeCatModal();
+        return;
+      }
+      const del = e.target.closest('[data-cat-del]');
+      if (del) {
+        deleteCatInModal(del.dataset.catDel);
+        return;
+      }
+      const row = e.target.closest('[data-cat-toggle]');
+      if (row) toggleCatInModal(row.dataset.catToggle);
+    });
+    $('#catPickSearch')?.addEventListener('input', (e) => {
+      if (!catModal) return;
+      catModal.q = e.target.value;
+      renderCatModal();
+    });
+    $('#catPickSearch')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter' || !catModal) return;
+      e.preventDefault();
+      const q = (catModal.q || '').trim();
+      if (!q) return;
+      const exact = state.categories.find((c) => String(c.name).trim().toLowerCase() === q.toLowerCase());
+      if (exact) toggleCatInModal(exact.id);
+    });
+  }
+
   // 全页面字号：三角展开/收起 + 滑块
   const fsToggle = $('#fontCtlToggle');
   if (fsToggle) {
@@ -2984,17 +2923,17 @@ function bindEvents() {
       return;
     }
 
+    // 分类：与标签一致，同一套弹窗（尺寸也一样）
+    if (e.target.closest('[data-cat-open]')) {
+      openCatModal();
+      return;
+    }
+
     // 右侧信息栏：标签 / 分类就地增删（只动这两个字段，不进编辑器）
     if (state.route === 'detail' && state.currentId) {
       const fold = e.target.closest('[data-sec-fold]');
       if (fold) {
         toggleSideFold(fold.dataset.secFold);
-        return;
-      }
-
-      const addChip = e.target.closest('[data-chip-add]');
-      if (addChip) {
-        toggleSidePick(addChip.dataset.chipAdd);
         return;
       }
 
@@ -3004,30 +2943,12 @@ function bindEvents() {
         return;
       }
 
-      const tagOn = e.target.closest('[data-tag-on]');
-      if (tagOn) {
-        toggleTagOnNote(state.currentId, tagOn.dataset.tagOn);
-        return;
-      }
-
-      const tagNew = e.target.closest('[data-tag-new]');
-      if (tagNew) {
-        const input = document.querySelector('.side-pick:not([hidden]) .side-pick-input');
-        createTagOnNote(state.currentId, input ? input.value : '');
-        return;
-      }
-
       const catOff = e.target.closest('[data-cat-off]');
       if (catOff) {
         removeCatFromNote(state.currentId, catOff.dataset.catOff);
         return;
       }
 
-      const catOn = e.target.closest('[data-cat-on]');
-      if (catOn) {
-        toggleCatOnNote(state.currentId, catOn.dataset.catOn);
-        return;
-      }
     }
 
     // 分类 / 类型 / 状态下拉：选项与触发器
@@ -3082,8 +3003,6 @@ function bindEvents() {
     if (!(t instanceof Element) || !document.contains(t)) return;
     if (t.closest('.multi')) return;
     closeAllDd();
-    // 右侧栏的加标签 / 加分类面板同理：点到面板和「＋」以外就收起
-    if (sidePick && !t.closest('.side-pick') && !t.closest('[data-chip-add]')) closeSidePick();
   });
   $('#content').addEventListener('scroll', closeAllDd, { passive: true });
   window.addEventListener('resize', closeAllDd);
@@ -3111,12 +3030,12 @@ function bindEvents() {
         closeTagModal();
         return;
       }
-      if (!$('#linkModal').hidden) {
-        closeLinkModal();
+      if (!$('#catModal').hidden) {
+        closeCatModal();
         return;
       }
-      if (sidePick) {
-        closeSidePick();
+      if (!$('#linkModal').hidden) {
+        closeLinkModal();
         return;
       }
       if (DD_KEYS.some((k) => ddWrap(k)?.dataset.open === 'true')) {
