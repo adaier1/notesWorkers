@@ -299,7 +299,7 @@ function navHTML(editing) {
   state.groups.forEach((g) => {
     const isTagGroup = g.kind === 'tag';
     const items = isTagGroup ? state.tags : state.categories.filter((c) => c.group_id === g.id);
-    html += '<div class="nav-group">';
+    html += `<div class="nav-group${editing ? '' : ' is-pills'}">`;
 
     if (editing) {
       html += `<div class="nav-group-head">
@@ -516,8 +516,8 @@ async function askText({
 }
 
 function navRow({ type, id, label, count, icon, hue, active, editable }) {
-  const ico = ICONS[icon] || ICONS.folder;
   if (editable) {
+    const ico = ICONS[icon] || ICONS.folder;
     return `<div class="nav-item is-edit" data-edit-type="cat" data-id="${id}">
       <button class="mini-btn" data-act="icon" title="换图标">${ico}</button>
       <span class="nav-edit-name" title="点击改名">${esc(label)}</span>
@@ -527,8 +527,9 @@ function navRow({ type, id, label, count, icon, hue, active, editable }) {
       <button class="mini-btn danger" data-act="del" title="删除">${ICON_X}</button>
     </div>`;
   }
-  return `<button class="nav-item ${active ? 'is-active' : ''}" data-nav="${type}" ${id ? `data-id="${id}"` : ''}>
-    <span class="nav-ico">${ico}</span>
+  const dot = hue ?? ICON_HUE[icon] ?? 262;
+  return `<button class="nav-item nav-pill ${active ? 'is-active' : ''}" data-nav="${type}" ${id ? `data-id="${id}"` : ''}>
+    <span class="nav-dot" style="--hue:${dot}"></span>
     <span class="nav-label">${esc(label)}</span>
     <span class="nav-count">${count}</span>
   </button>`;
@@ -546,7 +547,7 @@ function navTagRow(tag, count, editing) {
     </div>`;
   }
   const active = state.nav.type === 'tag' && state.nav.id === tag.id;
-  return `<button class="nav-item ${active ? 'is-active' : ''}" data-nav="tag" data-id="${tag.id}">
+  return `<button class="nav-item nav-pill ${active ? 'is-active' : ''}" data-nav="tag" data-id="${tag.id}">
     <span class="nav-dot" style="--hue:${tag.hue}"></span>
     <span class="nav-label">${esc(tag.name)}</span>
     <span class="nav-count">${count}</span>
