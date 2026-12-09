@@ -28,6 +28,8 @@
   --side-w: 300px;
   /* 多面板布局下，每块面板共用的轻投影 */
   --panel-shadow: 0 1px 2px rgba(16, 24, 40, 0.04), 0 10px 30px rgba(16, 24, 40, 0.04);
+  /* 正文卡片左右内边距之和：算 max-width 断点时要把这块补上 */
+  --detail-pad-x: 52px;
   --font: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", "PingFang SC",
     "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
 }
@@ -585,6 +587,23 @@ input, select, textarea { font-family: inherit; }
   max-width: 100%;
 }
 .crumbs span { white-space: nowrap; }
+/* 面包屑第一级可点：随时回到笔记列表 */
+.crumb-home {
+  flex: 0 0 auto;
+  padding: 3px 6px;
+  margin-left: -6px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: calc(12px * var(--fs));
+  cursor: pointer;
+  transition: 0.14s;
+  white-space: nowrap;
+}
+.crumb-home:hover { background: rgba(16, 24, 40, 0.05); color: var(--ink); }
+.crumb-home:active { transform: translateY(0.5px); }
 .crumbs em { font-style: normal; color: #c6cad2; }
 .crumbs strong {
   color: var(--ink);
@@ -733,6 +752,33 @@ input, select, textarea { font-family: inherit; }
   max-width: var(--content-max);
   margin-inline: auto;
   padding-bottom: 48px;
+}
+
+/* 正文页：卡片本身固定成「窗口」，只让卡片内部的阅读区滚动 */
+#content[data-route="detail"] {
+  overflow: hidden;
+  padding: 0;
+  /* 断点按内容区实际宽度算：侧栏变宽、窗口缩放都会自动跟上 */
+  container-type: inline-size;
+  container-name: detail;
+}
+#content[data-route="detail"] #detailView {
+  height: 100%;
+  margin-bottom: 0;
+  padding: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+}
+#content[data-route="detail"] #detailView::-webkit-scrollbar { width: 8px; }
+#content[data-route="detail"] #detailView::-webkit-scrollbar-thumb { background: #e2e5ec; border-radius: 4px; }
+/* 内边距从卡片挪进内容，滚动时不会在卡片顶部露出一条「空隙」 */
+#content[data-route="detail"] .detail { padding: 20px 28px 40px 24px; }
+/* 目录 / 右侧信息栏在卡片内吸顶，留 8px 呼吸，避免贴住圆角 */
+#content[data-route="detail"] .toc,
+#content[data-route="detail"] .read-side {
+  top: 8px;
+  max-height: calc(100vh - 170px);
 }
 
 /* 详情 / 编辑 / 设置整页是一张白卡；列表页保持透明，卡片逐张浮在灰底上 */
@@ -1080,7 +1126,7 @@ input, select, textarea { font-family: inherit; }
 /* ------------------------------- 详情页 -------------------------------- */
 /* 左目录 212 + 正文 850 + 右信息栏 300 + 两侧 40 间隙 */
 .detail {
-  max-width: calc(var(--read-max) + 212px + var(--side-w) + 80px);
+  max-width: calc(var(--read-max) + 212px + var(--side-w) + 80px + var(--detail-pad-x));
   margin-inline: auto;
 }
 
@@ -2334,27 +2380,31 @@ body.modal-open .content { overflow: hidden; }
 .toast.err { background: var(--danger); }
 
 /* -------------------------------- 响应式 ------------------------------- */
-/* 三列布局下正文会视觉上偏右：目录占走左侧 252px，而右侧只有 300 的右栏，
-   整块在「内容区」里居中后，正文中心大约落在视口中心右边 70px。宽屏阅读时
-   这个偏差很明显（右侧留白看着比左侧窄），所以把整块往左挪 72px —— 这样正文
-   中心正好压到视口中心，左右留白看起来才平衡。 */
-@media (min-width: 1560px) {
+/* 断点一律按「详情卡片实际可用宽度」判断（容器查询），不再按视口宽度：
+   侧栏 300 + 页面留白 + 卡片内边距都算进去了，窗口缩放 / 侧栏变宽都会自动重排。
+   三列最少要 212(目录) + 640(正文) + 300(信息栏) + 80(两条 40 间距) + 52(卡片内边距) = 1284。 */
+
+/* 够宽：三列，并把整块往左挪，让正文中心压在视口中心 */
+@container detail (min-width: 1284px) {
   #detailRoot {
-    margin-left: max(8px, calc((100% - (var(--read-max) + 212px + var(--side-w) + 80px)) / 2 - 72px));
+    margin-left: max(
+      8px,
+      calc((100% - (var(--read-max) + 212px + var(--side-w) + 80px + var(--detail-pad-x))) / 2 - 72px)
+    );
     margin-right: auto;
   }
 }
-/* 宽度不够时先收起章节目录：正文 + 右侧信息栏并排。
-   1560 这个点是按「三列最少要 212+640+300+80」倒推的，再窄正文就压得没法读了。 */
-@media (max-width: 1560px) {
-  .detail { max-width: calc(var(--read-max) + var(--side-w) + 40px); }
+
+/* 收起章节目录：正文 + 右侧信息栏并排 */
+@container detail (max-width: 1283px) {
+  .detail { max-width: calc(var(--read-max) + var(--side-w) + 92px); }
   .read-body { grid-template-columns: minmax(0, var(--read-max)) var(--side-w); }
   .toc { display: none; }
 }
 
-/* 再窄就把信息栏挪到正文下面，变量归 0 后自动贴左 */
-@media (max-width: 1200px) {
-  .detail { max-width: var(--read-max); }
+/* 再窄就把信息栏挪到正文下面（正文能留到 548 就再撑一会儿，别太早堆叠） */
+@container detail (max-width: 939px) {
+  .detail { max-width: calc(var(--read-max) + var(--detail-pad-x)); }
   .read-body { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .read-side {
     position: static;

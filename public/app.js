@@ -209,6 +209,8 @@ async function loadData({ silent = false } = {}) {
   }
   const box = $('#content');
   const sc = box ? box.scrollTop : 0;
+  const inner = $('#detailView');
+  const innerSc = inner ? inner.scrollTop : 0;
   keepScrollOnRender = true;
   try {
     renderAll();
@@ -216,6 +218,8 @@ async function loadData({ silent = false } = {}) {
     keepScrollOnRender = false;
   }
   if (box) box.scrollTop = sc;
+  // 详情页改成卡片内滚动后，内层位置也要还原，否则刷新一下就被甩回顶部
+  if (inner) inner.scrollTop = innerSc;
 }
 
 /* 页面被切走时（agent 用 MCP 写库、或别的设备改了）列表会停在旧顺序，
@@ -923,6 +927,8 @@ function noteById(id) {
 function renderRoute() {
   closeAllDd();
   const isList = state.route === 'list';
+  const contentEl = $('#content');
+  if (contentEl) contentEl.dataset.route = state.route;
   const isSettings = state.route === 'settings';
   $('#listView').hidden = !isList;
   $('#detailView').hidden = isList || isSettings;
@@ -948,7 +954,10 @@ function renderDetailView() {
     el.innerHTML = readHTML(note);
     buildToc();
   }
-  if (!keepScrollOnRender) $('#content').scrollTop = 0;
+  if (!keepScrollOnRender) {
+    $('#content').scrollTop = 0;
+    $('#detailView').scrollTop = 0;
+  }
 }
 
 function emptyDraft() {
@@ -1202,7 +1211,9 @@ function updateTocActive() {
   const links = [...toc.querySelectorAll('.toc-link')];
   if (!links.length) return;
 
-  const line = content.getBoundingClientRect().top + 96;
+  // 详情页的滚动容器是卡片本身（#detailView），基准线要跟着换
+  const host = document.querySelector('#content[data-route="detail"] #detailView') || content;
+  const line = host.getBoundingClientRect().top + 96;
   let current = links[0];
   links.forEach((a) => {
     const h = document.getElementById(a.dataset.toc);
@@ -2522,6 +2533,7 @@ async function saveSettings() {
 function bindEvents() {
   // 内容区滚动：更新章节目录高亮
   $('#content').addEventListener('scroll', updateTocActive, { passive: true });
+  $('#detailView').addEventListener('scroll', updateTocActive, { passive: true });
 
   // 登录
   $('#loginForm').addEventListener('submit', async (e) => {
@@ -2554,6 +2566,17 @@ function bindEvents() {
     state.currentId = null;
     state.draft = null;
     showLogin();
+  });
+
+  // 面包屑「笔记库」：从详情 / 编辑 / 设置随时回列表
+  $('.crumbs')?.addEventListener('click', async (e) => {
+    if (!e.target.closest('[data-crumb-home]')) return;
+    if (state.route === 'list') return;
+    if (!(await leaveEditOk())) return;
+    goList();
+    $('#content').scrollTop = 0;
+    const inner = $('#detailView');
+    if (inner) inner.scrollTop = 0;
   });
 
   // 导航点击（只读态：切换分类）
@@ -3005,6 +3028,7 @@ function bindEvents() {
     closeAllDd();
   });
   $('#content').addEventListener('scroll', closeAllDd, { passive: true });
+  $('#detailView').addEventListener('scroll', closeAllDd, { passive: true });
   window.addEventListener('resize', closeAllDd);
 
   // 切走再回来 / 重新聚焦时补拉数据：别人（agent、另一台设备）改过库，
