@@ -5,7 +5,7 @@
 #   NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash health-check.sh
 #   bash health-check.sh 'https://xxx.workers.dev/mcp?key=...'
 #
-# 退出码：0 全部通过，1 MCP 不可用，2 用法或依赖问题
+# 退出码：0 可用（含 1.x 降级可用），1 MCP 不可用，2 用法或依赖问题
 
 set -u
 
@@ -62,7 +62,8 @@ fi
 
 # ---- 2. 工具清单 ----
 TOOLS=$(post '{"jsonrpc":"2.0","id":2,"method":"tools/list"}')
-REQUIRED="create_note search_notes get_note update_note list_categories"
+REQUIRED="create_note search_notes get_note update_note"
+NICE="list_categories"
 
 if [ -n "$PY" ]; then
   NAMES=$(printf '%s' "$TOOLS" | "$PY" -c '
@@ -78,10 +79,11 @@ for t in d.get("result",{}).get("tools",[]): print(t["name"])
   MISSING=""
   for t in $REQUIRED; do printf '%s\n' "$NAMES" | grep -qx "$t" || MISSING="$MISSING $t"; done
   if [ -n "$MISSING" ]; then
-    echo "[2/3] ✗ 缺少工具：$MISSING"
+    echo "[2/3] ✗ 缺少核心工具：$MISSING（部署残缺，或连到了别的服务）"
     exit 1
   fi
-  echo "[2/3] ✓ 工具齐全（$(printf '%s\n' "$NAMES" | wc -l | tr -d ' ') 个）：$(printf '%s' "$NAMES" | tr '\n' ' ')"
+  echo "[2/3] ✓ 核心四件套齐全（共 $(printf '%s\n' "$NAMES" | wc -l | tr -d ' ') 个工具）：$(printf '%s' "$NAMES" | tr '\n' ' ')"
+  for t in $NICE; do printf '%s\n' "$NAMES" | grep -qx "$t" || echo "      · 没有 $t（只在分类 / 整理时用，不阻断）"; done
   if printf '%s\n' "$NAMES" | grep -qx "search_notes_advanced"; then
     echo "       服务端 2.0：全文搜索 / 关联 / 统计可用"
   else
@@ -92,8 +94,17 @@ else
   echo "$TOOLS"
 fi
 
-# ---- 3. 只读调用：list_categories（同时验证 key 与数据库） ----
-CALL=$(post '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"list_categories","arguments":{}}}')
+# ---- 3. 只读调用：验证 key 与数据库 ----
+# 2.0 用 get_knowledge_stats（还能顺手确认关联表可用），1.x 用 list_categories，再退 search_notes
+RO_TOOL=""
+if [ -n "$PY" ]; then
+  for cand in get_knowledge_stats list_categories search_notes; do
+    if printf '%s\n' "$NAMES" | grep -qx "$cand"; then RO_TOOL="$cand"; break; fi
+  done
+fi
+[ -n "$RO_TOOL" ] || RO_TOOL="list_categories"
+
+CALL=$(post "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"$RO_TOOL\",\"arguments\":{}}}")
 
 if [ -n "$PY" ]; then
   OUT=$(printf '%s' "$CALL" | "$PY" -c '
@@ -110,7 +121,7 @@ print(r.get("content",[{}])[0].get("text","")[:400])
     0)
       case "$OUT" in
         ERR:*) echo "[3/3] ✗ 工具返回错误：${OUT#ERR:}"; exit 1 ;;
-        *) echo "[3/3] ✓ 只读调用通过"; printf '%s\n' "$OUT" | sed 's/^/      /' ;;
+        *) echo "[3/3] ✓ 只读调用通过（$RO_TOOL）"; printf '%s\n' "$OUT" | sed 's/^/      /' ;;
       esac
       ;;
     3) echo "[3/3] ✗ 调用没有 result，协议层可能报错："; echo "$CALL"; exit 1 ;;

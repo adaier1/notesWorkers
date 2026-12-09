@@ -2,7 +2,7 @@
 
 八个维护模式。2.0 起工具有 18 个：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）+ 新 13 个（`search_notes_advanced` `list_notes` `list_tags` `manage_tags` `manage_categories` `link_notes` `unlink_notes` `get_backlinks` `get_related_notes` `find_orphan_notes` `find_broken_links` `get_knowledge_stats` `find_duplicate_notes`）。
 
-先记住两个基础设施限制：
+先记住三条基础设施限制：
 
 - 没有删除接口 → 清走用 `status: "archived"`。
 - 没有批量接口 → 批量 = 循环单条，逐条校验。
@@ -23,9 +23,8 @@ search_notes_advanced(q)  →（需要细节时）get_note(id)
 
 1. 从用户的话里提 1–3 个**检索词**，不要用整句。中文按字命中，所以「PDF 转 Markdown 的工具」直接搜 `PDF Markdown` 就行；英文会按前缀匹配，`markit` 也能命中 `markitdown`。
 2. **能用筛选就用筛选**（这是 2.0 最大的变化）：知道分类带 `category`、知道标签带 `tag`、只想要文档带 `type=doc`、不想看归档带 `status=active`、只找有关联的带 `has_links=true`。组合起来噪声能砍大半。
-3. 结果 > 5 条时**不要一次全列**：先给前 5 条 + 「还有 N 条」，用户要看再 `cursor` 翻下一页。
 3. 结果 ≤ 5 条：直接列「标题 · 分类 · 更新日期 · id」，问要不要展开哪篇。
-4. 结果 > 5 条：列前 5 条 + 「还有 N 条」，不要一次糊 30 条给用户。
+4. 结果 > 5 条：**不要一次全列**，先给前 5 条 + 「还有 N 条」；用户要看再用返回的 `nextCursor` 翻下一页，不要一次糊 30 条给用户。
 5. 一条没有：换同义词再搜一次（`Docker` → `容器`），仍没有就说没有，并给一个「要不要现在建一篇」的选项。
 
 **不要**：不要为了回答「存过吗」而 `limit: 50` 拉全库然后逐条 `get_note` —— 又慢又烧上下文。
@@ -39,7 +38,7 @@ search_notes_advanced(q)  →（需要细节时）get_note(id)
 这是最容易出事故的操作，因为 `update_note` 的 `content` 是**整篇替换**。
 
 ```
-search_notes → get_note(id) → 剥掉元信息头 → 按小节合并 → validate → update_note(content=完整正文) → get_note 复核
+search_notes_advanced(q) → get_note(id) → 剥掉元信息头 → 按小节合并 → validate → update_note(content=完整正文) → get_note 复核
 ```
 
 **合并算法**：
@@ -158,7 +157,7 @@ search_notes_advanced(主题词) → get_related_notes(id) 看现状 → 挑真�
 
 **触发**：「哪些笔记该更新了」「检查下知识库质量」
 
-**能翻页了，但仍然抽样**。`list_notes` 支持游标翻页（每页 ≤50），可以按 `status` / `type` / 时间范围圈出候选，不必再靠 `limit: 50` 一次拉完。
+**能翻页了，但仍然抽样**。`list_notes` 支持游标翻页（每页 ≤50），可以按 `status` / `type` 圈出候选，不必再靠 `limit: 50` 一次拉完。要按时间圈就用 `search_notes_advanced` 的 `from` / `to`（`list_notes` 没有时间参数）。
 
 ```
 list_notes(status: "active", limit: 50) / search_notes_advanced(from: "2025-01-01")
@@ -167,7 +166,7 @@ list_notes(status: "active", limit: 50) / search_notes_advanced(from: "2025-01-0
 
 先看用户指定的分类；没指定就看最近一批里更新最久的、或者最近刚加的。
 
-**三个现成的体检入口**（比逐篇翻更快，先跑它们再决定要不要细看）：
+**四个现成的体检入口**（比逐篇翻更快，先跑它们再决定要不要细看）：
 
 - `find_orphan_notes` —— 完全没有关联的笔记（通常是「存了但一直没用上」的）。
 - `find_broken_links` —— 正文写了 `[[标题]]` 却链不上的（页面显示「未找到」）。
@@ -232,7 +231,7 @@ list_notes(status: "active", limit: 50) / search_notes_advanced(from: "2025-01-0
 
 | 模式 | 序列 |
 | --- | --- |
-| 检索 | `search_notes` →（可选）`get_note` |
+| 检索 | `search_notes_advanced` →（可选）`get_note` |
 | 补充 | `search` → `get_note` → `update_note` → `get_note` |
 | 修订 | `search` → `get_note` → `update_note` → `get_note` |
 | 查重 | `search` ×2–3 → `get_note` ×≤3 → 报告 |
@@ -242,5 +241,5 @@ list_notes(status: "active", limit: 50) / search_notes_advanced(from: "2025-01-0
 | 孤立 / 失效 | `find_orphan_notes` / `find_broken_links` |
 | 统计 | `get_knowledge_stats` |
 | 分类整理 | `list_tags` / `list_categories` → 报告 → `manage_tags` / `manage_categories` / `update_note` ×N |
-| 审查 | `search_notes(空)` → `get_note` ×≤10 → 报告 |
+| 审查 | `list_notes` / `search_notes_advanced` → `get_note` ×≤10 → 报告 |
 | 批量 | 循环 `create_note` / `update_note`，逐条校验 |

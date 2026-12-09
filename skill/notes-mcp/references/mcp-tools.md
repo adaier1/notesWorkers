@@ -73,7 +73,7 @@ id：07a7d9b6-…
 | --- | --- | --- |
 | `query` | string | `LIKE %query%`，只匹配 **title 和 content** 两个字段 |
 | `category` | string | 限定分类名（忽略大小写）；笔记挂在多个分类下时命中任意一个即可 |
-| `categories` | string[] | 同上，可一次限定多个分类名（OR 关系） |
+| `categories` | string[] | 同上，可一次限定多个分类名（OR 关系）。⚠️ inputSchema 里没声明这个字段，但服务端认（`toolSearchNotes` 会合并 `category` 与 `categories`） |
 | `limit` | number | 默认 10，夹在 1–50 |
 
 返回「找到 N 篇」+ 每篇的序号、标题、id、分类、更新日期、摘要（正文前 180 字）。
@@ -183,7 +183,12 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 
 #### list_notes
 
-`search_notes_advanced` 去掉 `q`，专门用来「列」：`category` / `tag` / `type` / `status` / `sort`(updated|created) / `limit`(默认 10，≤50) / `cursor`。
+`search_notes_advanced` 去掉 `q`，专门用来「列」：`category` / `tag` / `type` / `status` / `sort`(updated|created) / `limit` / `cursor`。
+
+⚠️ 两个细节：
+
+- `limit` 实际默认 **10**（`searchOptsFromArgs` 统一兜底），schema 描述里写的「默认 20」不准；上限都是 50。
+- **没有 `from` / `to`**，想按时间圈范围只能走 `search_notes_advanced` 的 `from` / `to` + `time`。
 
 #### list_tags
 
@@ -213,7 +218,9 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 
 - 按 **ID** 建关系，改标题不会丢；正文不需要动。
 - 幂等：同一对笔记、同一类型重复调用只更新 `label`，不会产生重复记录。
-- 拦截：`source_id === target_id` → `self_link`；任一 id 不存在 → `source_not_found` / `target_not_found`（都是 `isError: true`）。
+- 拦截：`source_id === target_id` → 报「不能关联到自己」；任一 id 不存在 → 报「没有找到来源笔记 …」/「没有找到目标笔记 …」（服务端错误码分别是 `self_link` / `source_not_found` / `target_not_found`，返回给模型的是一句中文，`isError: true`）。
+- ⚠️ `relation_type` 传了不存在的值**不会报错**，会**静默降级成 `related`**。写完想确认，用 `get_related_notes` 看回来的类型对不对。
+- ⚠️ 正文 `[[ ]]` 落的是 `references` 类型，和 `link_notes` 是两条并行的路。同一对笔记既在正文写 `[[ ]]`、又用 `link_notes` 标别的类型，就是两条记录，阅读页会出现两张指向同一篇的卡片 —— 二选一。
 - 方向语义见 `linking.md`；`related` 在展示层按无向处理。
 
 #### unlink_notes
@@ -249,7 +256,7 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 
 #### get_knowledge_stats
 
-无参数。返回笔记数（置顶/归档）、关联数、已关联笔记数、孤立笔记数、平均度、失效引用数、最常被引用的 5 篇、最活跃的 5 个标签。
+无参数。返回笔记数（含置顶 / 归档）、关联数、已关联笔记数、孤立笔记数、平均度、失效引用数、分类数、标签数、最常被引用的 5 篇、最活跃的 5 个标签。
 
 #### find_orphan_notes
 
@@ -341,7 +348,7 @@ curl -s -X POST "$URL" -H 'content-type: application/json' \
 | 401 | 密钥不对，或刚点过「重新生成密钥」—— 回设置页复制新地址 |
 | 405 | 用了 GET；只支持 POST |
 | 客户端一直「连接中」 | 客户端选成了 SSE 类型。改选 Streamable HTTP / HTTP |
-| `tools/list` 只有 5 个 | 服务端还是 1.x，重新部署 Worker（2.0 才有新工具） |
+| `tools/list` 只有 5 个 | 服务端还是 1.x，**能用**（写入 / 读取 / 判定重复都不受影响）；要全文搜索、反链、体检再升级 Worker |
 | 写入成功但列表看不到 | 列表按「更新」倒序时在最前；若在某分类下，切到「全部笔记」 |
 | 分类没生效 | `category` 传成了 id；本服务只认名字（筛选参数才接受 id） |
 | 标签少了 | 超过 12 个被截断；或某个名字是空串 / 只有 `#` |

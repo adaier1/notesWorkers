@@ -27,7 +27,8 @@
 | `supplements` | A 补充说明 B | 有向 |
 
 正文 `[[ ]]` 解析出来的一律是 `references`。要表达「同类对比 / 上下游 / 补充」这类语义，
-用 `link_notes` 显式指定类型：
+用 `link_notes` 显式指定类型（**同一对笔记二选一，别两条路都走** —— 服务端按
+`(source, target, relation_type)` 存，类型不同就是两条记录，页面上会出现两张指向同一篇的卡片）：
 
 ```
 link_notes { source_id: "A", target_id: "B", relation_type: "supplements", label: "补了容器侧部署" }
@@ -39,7 +40,7 @@ link_notes { source_id: "A", target_id: "B", relation_type: "supplements", label
 | --- | --- |
 | 让读者在正文里点到那篇 | 写 `[[标题]]`（首选：可读、可维护） |
 | 只表达「这两篇有关系」，正文里不方便插链接 | `link_notes`（按 ID，不改正文） |
-| 两篇互为替代 / 对比，想标类型 | `link_notes` 传 `relation_type`，正文里也写一句 `[[ ]]` 更好 |
+| 两篇互为替代 / 对比，想标成「相关 / 补充」而不是「引用」 | `link_notes` 传 `relation_type`；**同一对就不要再写 `[[ ]]`**（否则阅读页出现两张卡片） |
 | 断开关联 | 正文来的：把正文里那句 `[[ ]]` 删掉再 `update_note`；`link_notes` 建的：`unlink_notes` |
 
 > ⚠️ 只调 `unlink_notes` 删不掉「正文来的」关联 —— 下次保存又会解析回来。
@@ -55,7 +56,7 @@ link_notes { source_id: "A", target_id: "B", relation_type: "supplements", label
 | 不参与解析 | 代码块 ```…``` 和行内代码 `` `…` `` 里的 `[[ ]]` **不算关联**（写进代码里等于没链） |
 | 内容限制 | `[[` 和 `]]` 之间 ≤ 200 字符，**不能含** `[` `]` `\|` 换行；显示文字部分同样不能含 `[` `]` 换行 |
 | 自链 | 指向自己的链接不计入关联，白写 |
-| 数量 | 服务端单篇最多解析 40 条引用；写作上仍按 **0–4 篇** 控制 |
+| 数量 | 服务端单篇最多解析 60 条引用，其中最多 40 条落成关联；写作上仍按 **0–4 篇** 控制 |
 
 ## 什么时候自动关联
 

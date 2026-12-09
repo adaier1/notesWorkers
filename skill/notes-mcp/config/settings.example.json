@@ -13,6 +13,8 @@
     "max_tags": 12,
     "max_tag_length": 30,
     "max_source_url_length": 500,
+    "max_links_per_note": 40,
+    "max_wikilinks_per_note": 60,
     "search_limit_default": 10,
     "search_limit_max": 50
   }

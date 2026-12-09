@@ -11,25 +11,29 @@ agent_created: true
 - 存储：Cloudflare Workers + D1，单用户；笔记正文是 Markdown，由应用渲染成阅读页。
 - 通道：MCP（Streamable HTTP）。**18 个工具**：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）行为未变，另加 13 个（搜索 / 关联 / 统计 / 维护），清单见 `references/mcp-tools.md`。
 - 没有删除、批量接口。能做到什么、做不到什么，见 `references/mcp-tools.md` 的「能力边界」。
-- 搜索：优先 `search_notes_advanced`（服务端全文检索，中文按字、英文按词，支持分类/标签/类型/状态/时间/是否有关联的组合筛选与游标分页）；`search_notes` 是老的 LIKE 检索，保留但只在客户端不支持新工具时用。
+- 搜索：优先 `search_notes_advanced`（服务端全文检索，中文按字、英文按词，支持分类/标签/类型/状态/时间/是否有关联的组合筛选与游标分页）；`search_notes` 是老的 LIKE 检索，**只在服务端还是 1.x 时用**（工具由服务端提供，客户端换了也变不出新工具）。
 - 关联：正文里写 `[[另一篇笔记的标题]]`（或 `[[标题|显示文字]]`、`[[id:uuid]]`），**保存时服务端解析成按笔记 ID 存的关系**（`note_links`），改标题不丢；阅读页显示双向关联。规则见 `references/linking.md`。
 
 ## 第 0 步 · 先查 MCP 连没连（硬闸门）
 
 **接到任务的第一件事不是采集，是确认通道还在。** 这不属于流程的第一个环节，而是进流程前的门票。
 
-查法：看当前会话里有没有这五个基础工具 —— `create_note` `search_notes` `get_note` `update_note` `list_categories`。工具名可能带前缀（`notes__create_note` / `mcp__notes__create_note`），**以环境里实际列出的为准，别看前缀像不像**，只看能力在不在。拿不准就真调一次只读的 `list_categories` 或 `search_notes` 试水，比猜可靠。
+**硬闸门只看核心四件套**：`create_note` `search_notes` `get_note` `update_note` —— 少一个才叫「没连上」。`list_categories` 属于「分类 / 整理时才用」，缺了不阻断干活。工具名可能带前缀（`notes__create_note` / `mcp__notes__create_note`），**判断标准只有一条：能不能调用成功**，别看前缀像不像。拿不准就真调一次只读的 `search_notes` 或 `list_categories` 试水 —— 这两个 1.x 就有，能调通只证明通道活着，**证明不了版本**。
 
-顺带看一眼有没有 2.0 的新工具（`search_notes_advanced` `link_notes` `get_backlinks` `find_broken_links` `get_knowledge_stats` 等）：
+版本看 2.0 那批工具在不在（`search_notes_advanced` `list_notes` `list_tags` `manage_tags` `manage_categories` `link_notes` `unlink_notes` `get_backlinks` `get_related_notes` `find_orphan_notes` `find_broken_links` `find_duplicate_notes` `get_knowledge_stats`）：
 
-- **有** → 检索、关联维护、统计全部走新工具（见下文标注）。
-- **没有**（只有 5 个）→ 服务端还是 1.x。不要报错停下，用老路径继续干活，但要在回报里提一句「服务端可升级到 2.0，能拿到全文搜索、反向链接、孤立/失效检测」，让用户决定要不要升级。
+- **在** → 服务端 2.0。检索、关联维护、体检、治理全走新工具（见下文标注）。
+- **一个都没有** → 服务端还是 1.x。**不是故障，不用重部署**，按下面的「1.x 降级」用老路径干完活，在回报末尾提一句「服务端可升级到 2.0，能拿到全文搜索、反向链接、孤立 / 失效检测」，升不升由用户定。
 
 | 探测结果 | 动作 |
 | --- | --- |
-| 五个基础工具都在，只读调用正常返回 | 放行，进入下面的流程 |
-| 一个都找不到 / 没有 notes 相关工具 | **停在门口**：不采集、不整理、不写库，先让用户连 MCP |
-| 工具在，但调用报「未授权 / 401 / 工具不存在 / 握手失败」 | 同样算没连上，不写库，引导用户重新生成地址 |
+| 核心四件套能调通（只读调用正常返回） | 放行，进入下面的流程 |
+| 一个 notes 相关工具都找不到 | **停在门口**：不采集、不整理、不写库，先让用户连 MCP |
+| 工具在，但调用报「未授权 / 401 / 握手失败」 | 同样算没连上，不写库，引导用户重新生成地址 |
+| 核心四件套齐，但没有 2.0 那批（只有 1.x 的五个） | **照样干活**，走「1.x 降级」，回报里提一句可升级 |
+| 核心四件套缺其中一两个 | 部署残缺或连错了服务：停下核对地址，别指望「凑合能写」 |
+
+**1.x 降级**（只有五个工具）：收录、补充、修订不受影响，做不了的是这些 —— 检索退化成 `search_notes` 的 `LIKE` 子串匹配（不搜标签、不搜 `source_url`、不能按状态 / 类型过滤、没有分页）；反向链接、孤立 / 失效引用检测、库统计没有；关联只能靠正文写 `[[标题]]`，不能按 ID 标类型；盘点只能 `search_notes` 空 query 取最近 N 篇（N ≤ 50，且翻不了页）。**不要因此报错停下，也不要中途反复推销升级**：把活干完，回报末尾加一行即可。
 
 没连上就只输出这一段，别往下推进：
 
@@ -70,7 +74,7 @@ agent_created: true
 
 违反任何一条都算这次任务失败。
 
-0. **先连后做**。开工前先确认五个基础 MCP 工具可用（「第 0 步」）。没连上就停在门口让用户接入 —— 不要闷头采集半天再告诉人家没连上，也不要拿「等连上再补」糊过去。
+0. **先连后做**。开工前先确认核心四件套（`create_note` / `search_notes` / `get_note` / `update_note`）能调通（「第 0 步」）。没连上就停在门口让用户接入 —— 不要闷头采集半天再告诉人家没连上，也不要拿「等连上再补」糊过去。只有五个工具（1.x）不算故障：按降级路径干完，回报末尾提一句可升级，别停下等升级。
 1. **先读后写**。没抓到原文就不写正文。抓取失败时只存「标题 + 链接 + 一句你的说明」，并在正文标「未读取原文」。
 2. **先搜后建**。任何 `create_note` 之前必须搜一次；同一批里的多个链接也要互相判重（`references/deduplication.md`）。**有 `search_notes_advanced` 就用它**（能按标签/类型/状态筛、带相关度和分页），没有才退回 `search_notes`。这次搜索同时也是**关联素材的来源** —— 命中的候选留着做下一步，不要为关联再全库翻一遍。
 3. **改前先读**。`update_note` 的 `content` 是**整篇替换**，必须先 `get_note` 拿到原文，合并后再传完整正文。只传 `tags`/`category` 时不受影响。
@@ -88,17 +92,21 @@ agent_created: true
 
 **工具名不统一是正常的**：客户端会给 MCP 工具加自己的前缀，可能叫 `notes__create_note`、`mcp__notes__create_note`、`mcp__notes-mcp__create_note`，也可能就是裸的 `create_note`。本文档后续统一用裸名指代。**判断标准只有一条：能不能调用成功。**
 
+**版本靠 2.0 独有工具判定**：`search_notes_advanced` / `list_notes` / `list_tags` / `link_notes` / `get_backlinks` / `find_*` / `manage_*` 这些 1.x 里根本不存在。所以「五个老工具在、这批一个都没有」= 服务端是 1.x，**不是客户端配错**。
+
 | 现象 | 多半是 | 怎么办 |
 | --- | --- | --- |
 | 工具列表里完全没有 notes 相关项 | 客户端没配这个 MCP，或改完配置没重启会话 | 让用户配好地址后重开一轮对话；配置改完不重启不生效 |
 | 调用返回 401 / 未授权 / invalid key | 密钥失效或被重新生成过 | 回「设置 → MCP 服务」重新复制地址，替换客户端里的旧地址 |
 | 握手就失败 / 连不上主机 | 地址写错、少了 `/mcp`、`?key=` 被截断，或网络问题 | 先 `bash scripts/check-mcp.sh '<地址>'` 确认，再逐项比对地址 |
-| 握手成功但 `tools/list` 为空或缺工具 | 服务端 Worker 版本旧 | 重新部署 Worker，别在客户端瞎调 |
+| 只有五个老工具，2.0 那批一个不见 | 服务端还是 1.x | 正常干活（降级路径）；要全文搜索 / 反链 / 体检再升级 Worker，不升级也照样能写 |
+| 核心四件套缺其中一两个 | 部署残缺，或连到了别的 notes 服务 | 重新部署 Worker，顺手核对地址 |
+| `tools/list` 一个工具都不返回 | Worker 部署失败或版本极旧 | 重新部署 Worker，别在客户端瞎调 |
 | 上一个会话能用、这个会话不能用 | 客户端没持久化配置，或换了 MCP 配置档 | 同上，重新确认当前会话加载的配置 |
 
 自检脚本（路径相对技能目录）：
 
-- `scripts/check-mcp.sh '<带 key 的地址>'` —— 握手 + 工具清单，最快确认「地址对不对、工具齐不齐」。
+- `scripts/check-mcp.sh '<带 key 的地址>'` —— 握手 + 工具清单 + 版本判定，最快确认「地址对不对、核心工具齐不齐、是不是 2.0」。
 - `scripts/health-check.sh` —— 再多跑一次只读调用，适合第一次接入时验收。
 
 两个脚本都只做只读探测，不写库，可以放心在排查阶段跑。
@@ -114,7 +122,7 @@ agent_created: true
 3. **核对**：链接是否可达、项目是否存在、抓到的数字有没有出处、版本对不对。拿不准的写「未核实」，不要圆场。
 4. **分析**：套 `references/note-templates.md` 的 8 套模板之一。GitHub 项目要回答：解决什么问题、技术栈与架构、怎么部署、和同类差异、活跃度、**对用户是否有用（标注为个人判断）**。
 5. **判重**：按 `references/deduplication.md` 规范化来源链接并搜索。**有 `search_notes_advanced` 就用它**（标题词 + 仓库名 + 关键词各一轮，`has_links` 不传；命中列表带 id 和摘要）；没有就退回 `search_notes`。命中后 `get_note` 核对 `source_url` 再下结论。命中且内容一致 → 不新建，报标题和 id，问「合并更新 / 跳过」。**命中的候选一律留着**，下一步要用。
-6. **关联**：从第 5 步的候选（不够再补 1–2 次搜索）里挑 0–4 篇真正相关、能一句话说清关系的旧笔记，记下它们的**原样标题**和 id。没有就说没有，不要凑（`references/linking.md`）。关系类型是「引用」以外的语义（同类对比 / 上下游 / 补充）时，写完正文后再补一次 `link_notes` 标类型。
+6. **关联**：从第 5 步的候选（不够再补 1–2 次搜索）里挑 0–4 篇真正相关、能一句话说清关系的旧笔记，记下它们的**原样标题**和 id。没有就说没有，不要凑（`references/linking.md`）。⚠️ 二选一：正文写 `[[标题]]`（落库类型固定是「引用」），**或者**用 `link_notes` 标成其他类型 —— 同一对笔记两边都做，阅读页会出现两张重复的关联卡片。
 7. **生成**：正文用 `##` 小节（应用把 `#` 也渲染成二级标题）；标题规范见下。第 6 步挑中的笔记，在正文自然提到的地方就地写 `[[标题]]`，标题必须和库里一致。
 8. **写入**：`create_note`，外部内容 `kind` 必须显式传 `clip`（默认是 `doc`）；**`category` 不传**（省略即落在「未分类」，别传字符串 `未分类`），除非用户明确要求分类。`source_url` 传规范化后的原始地址，正文里不再重复贴。正文长、含代码或配置时，可以先把草稿拼成 JSON 跑一遍 `scripts/validate-note.py`（查空小节、未闭合代码块、密钥泄漏、链不上的 `[[ ]]`）。
 9. **验证**：返回文本里必须出现「已写入笔记《…》」和 `id`；缺一就当失败处理，不要补救式地再说一遍成功。关联是否落库可以顺手核一次：`get_related_notes { id }` 应该能看到刚写的 `[[ ]]` 对应的那几篇（有 `search_notes_advanced` 的版本才有这个工具）。
@@ -137,9 +145,9 @@ agent_created: true
 | 这些都记一下（多链接） | 批量导入 | `deduplication.md` 批量节 + `note-templates.md` |
 | 哪些笔记过期了 / 缺来源 | 审查 | `knowledge-management.md` §7 |
 | 这两篇有关系吗 / 找相关项目 | 关联（`get_related_notes`） | `knowledge-management.md` §5 + `linking.md` |
-| 有哪些笔记还没关联 / 孤立的 | 孤立检测（`find_orphan_notes` 或 `has_links:false`） | `knowledge-management.md` §8 |
-| 哪些链接失效了（页面显示「未找到」） | 失效检测（`find_broken_links`） | `knowledge-management.md` §8 |
-| 库里一共多少笔记 / 关联度怎么样 | 统计（`get_knowledge_stats`） | `knowledge-management.md` §8 |
+| 有哪些笔记还没关联 / 孤立的 | 孤立检测（`find_orphan_notes` 或 `has_links:false`） | `knowledge-management.md` §7 |
+| 哪些链接失效了（页面显示「未找到」） | 失效检测（`find_broken_links`） | `knowledge-management.md` §7 |
+| 库里一共多少笔记 / 关联度怎么样 | 统计（`get_knowledge_stats`） | `knowledge-management.md` §7 |
 
 ## 写作约定
 
@@ -191,7 +199,7 @@ agent_created: true
 
 - 数量：一篇 **0–4 个**。0 个是正常结果。
 - 单向即可：反链由服务端按 `target_note_id` 反查，不要为了让关联「对称」去改对方笔记的正文。
-- 要标类型（相关 / 引用 / 上级主题 / 子主题 / 来源于 / 补充说明）时，正文写完后再用 `link_notes` 补，别在正文里自造标记。
+- 要标类型（相关 / 引用 / 上级主题 / 子主题 / 来源于 / 补充说明）时，走 `link_notes`，**这一对就不要再在正文写 `[[标题]]`** —— 正文里的 `[[ ]]` 一律落成「引用」，两边都做会出现两张重复卡片。关系还想让读者在正文点到，就把 `link_notes` 那条理解为「补一条机器可读的关系」，正文只做普通描述、不写 `[[ ]]`。
 - 不链：疑似重复的同源旧篇、`archived` 的、本轮正在覆盖的、只有宽泛标签相同的、同批里还没写入的。
 - 不要用「（id `xxx`）」纯文本代替（旧格式服务端仍能识别，但新写的一律用 `[[ ]]`），不要写在代码块里（不解析）。细则见 `references/linking.md`。
 
@@ -218,7 +226,7 @@ agent_created: true
 | 用户问「哪些引用坏了」 | `find_broken_links` 拿清单（来源笔记 + 原始标题），逐条改正文修链 |
 | 用户问「哪些笔记孤立」 | `find_orphan_notes`，或 `search_notes_advanced { has_links: false }` |
 | 想给两篇加关系但正文不好插链接 | `link_notes { source_id, target_id, relation_type }`；只删关系用 `unlink_notes`，但正文来的关联要先删正文那条 `[[ ]]` |
-| `link_notes` 报 `target_not_found` | 目标 id 抄错或笔记已删；用 `search_notes_advanced` 重新拿 id，别猜 |
+| `link_notes` 返回「没有找到目标笔记 …」 | 目标 id 抄错或笔记已删（服务端错误码 `target_not_found`）；用 `search_notes_advanced` 重新拿 id，别猜 |
 | 一次多个链接 | 逐个走完整流程、逐条回报；同批次重复的只建一次 |
 | 用户要删笔记 | 没有删除接口；建议改为归档（`status: archived`），或让用户在前端删 |
 | 开工时 MCP 就没连上（「第 0 步」没过） | 直接停：说明要先接入，给三步接入指引 + 可选配置片段，不采集不整理。用户坚持要成品，才给 Markdown 并注明「没入库」 |

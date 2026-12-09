@@ -125,7 +125,8 @@ def check(note):
     if category and len(category) > 40:
         errors.append("category 超 40 字符（会被截断）")
     if not category:
-        warns.append("没写 category，会变成「未分类」")
+        # 默认不分类是推荐做法，不算问题；只有「用户明确指定了分类却没传」才该提醒
+        oks.append("未指定分类（按默认落「未分类」）")
 
     if not isinstance(tags, list):
         errors.append("tags 必须是数组")

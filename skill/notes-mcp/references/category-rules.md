@@ -4,7 +4,7 @@
 
 数据库里确实有 `nav_groups`（分组）→ `categories`（分类）→ `tags`（标签）三层，但 **MCP 只能操作后两层**：
 
-- `create_note` / `update_note` 的 `category` 传的是**分类名**，新建的分类固定挂在第一个 category 分组下，没法指定分组。
+- `create_note` / `update_note` 的 `category` 传的是**分类名**，新建的分类固定挂在第一个 category 分组下，**写入时指定不了分组**；2.0 的 `manage_categories { action:"create", group }` 可以挂到已存在的分组。
 - 2.0 起可以重命名 / 删除分类与标签了（`manage_categories` / `manage_tags`）；**分组**（侧栏那一层）仍然只能在前端「编辑导航」里改，建分组也没有接口。
 - 标签是一张独立表，`tags` 传名字数组，最多 12 个。
 
@@ -89,13 +89,13 @@
 
 先出报告，再动手。步骤：
 
-1. `list_categories` 看全量标签。
+1. `list_tags` 看全量标签（带 id 与篇数）；1.x 没有这个工具时退回 `list_categories`（只列名字）。
 2. 找出这几类问题：
    - **同义重复**：`github` / `GitHub` / `github仓库`
    - **过窄**：只出现在 1 篇、且是句子片段（`如何用docker部署`）
    - **过宽**：`技术`、`工具` 这种无检索价值的
    - **拼写不一致**：`K8s` / `k8s` / `kubernets`
-3. 给一张「旧 → 新」映射表，说明影响篇数（`search_notes` 能估）。
+3. 给一张「旧 → 新」映射表，影响篇数直接用 `list_tags` 的计数。
 4. **等用户确认**，再逐篇 `update_note` 改 `tags`（注意：`tags` 是整体替换，要把该篇其余标签一起传）。
 5. 一批不超过 5 篇，每批后回报进度。空标签可以直接 `manage_tags { action: "delete", id }` 删（先 `list_tags` 拿 id）；删之前确认没有笔记还在用它 —— 有的话删完那些笔记就没这个标签了。
 
@@ -109,4 +109,4 @@
 
 注意：因为默认不分类，`未分类` 里积压一批笔记是**正常状态**，不是问题。用户说「帮我整理分类」时，主角就是这批未分类笔记 —— 先出方案（哪些归到哪个分类），等确认后分批 `update_note` 只传 `category`。
 
-MCP 不能重命名/删除分类，所以最终动作是：`update_note` 把笔记改到目标分类 → 让用户在前端删空分类。
+合并 / 拆分分类的最终动作是：`update_note { id, categories: [...] }` 把笔记改到目标分类（**整体替换**），确认没有笔记的空分类再用 `manage_categories { action: "delete", id }` 删掉（1.x 没这个工具时请用户在前端删）。

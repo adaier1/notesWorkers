@@ -5,7 +5,7 @@
 #   NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash check-mcp.sh
 #   bash check-mcp.sh 'https://xxx.workers.dev/mcp?key=...'
 #
-# 退出码：0 正常，1 连接/鉴权/工具缺失，2 用法或依赖问题
+# 退出码：0 可用（含 1.x 降级可用），1 连接/鉴权失败或核心工具缺失，2 用法或依赖问题
 
 set -u
 
@@ -20,7 +20,8 @@ if ! command -v curl >/dev/null 2>&1; then
   exit 2
 fi
 
-REQUIRED="create_note search_notes get_note update_note list_categories"
+REQUIRED="create_note search_notes get_note update_note"   # 核心四件套，缺一即不可用
+NICE="list_categories"                                      # 分类 / 整理时才用，缺了不阻断
 
 init_payload='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check-mcp","version":"1"}}}'
 
@@ -53,7 +54,7 @@ for candidate in python3 python py; do
 done
 
 if [ -z "$PY" ]; then
-  echo "· 没装 python，直接输出原始返回，请人工核对是否含基础五工具（2.0 还会多 14 个）："
+  echo "· 没装 python，直接输出原始返回，请人工核对是否含核心四件套 create_note / search_notes / get_note / update_note："
   echo "$TOOLS"
   exit 0
 fi
@@ -89,12 +90,16 @@ for t in $REQUIRED; do
 done
 
 if [ -n "$MISSING" ]; then
-  echo "✗ 缺少工具：$MISSING"
-  echo "→ 服务端版本较旧，重新部署 Worker 后再试。"
+  echo "✗ 缺少核心工具：$MISSING"
+  echo "→ 部署残缺或连到了别的 notes 服务，核对地址并重新部署 Worker。"
   exit 1
 fi
 
-echo "✓ 基础五工具齐全，可以写笔记"
+echo "✓ 核心四件套齐全，可以写笔记"
+
+for t in $NICE; do
+  printf '%s\n' "$NAMES" | grep -qx "$t" || echo "· 没有 $t（只在分类 / 整理时用，不阻断）"
+done
 
 # 2.0 扩展工具：有就提示能用全文搜索 / 关联维护，没有也不影响写笔记
 if printf '%s\n' "$NAMES" | grep -qx "search_notes_advanced"; then
