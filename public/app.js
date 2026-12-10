@@ -54,6 +54,9 @@ const ARROW_DOWN = svg('<path d="m6 10 6 6 6-6"/>');
 const ICON_X = svg('<path d="m7 7 10 10M17 7 7 17"/>');
 const ICON_CHEV = svg('<path d="m6 9 6 6 6-6"/>');
 const ICON_PLUS = svg('<path d="M12 5.5v13M5.5 12h13"/>');
+/* 侧栏卡片左侧的六点拖拽把手 */
+const NAV_GRIP =
+  '<svg viewBox="0 0 10 16" aria-hidden="true"><circle cx="2.5" cy="2" r="1.7"/><circle cx="7.5" cy="2" r="1.7"/><circle cx="2.5" cy="8" r="1.7"/><circle cx="7.5" cy="8" r="1.7"/><circle cx="2.5" cy="14" r="1.7"/><circle cx="7.5" cy="14" r="1.7"/></svg>';
 
 const ICON_KEYS = Object.keys(ICONS);
 const ICON_HUE = { inbox: 218, folder: 262, calendar: 200, code: 228, bulb: 38, book: 158, layers: 280, file: 210, tag: 330, check: 150, archive: 20, grid: 225, star: 40 };
@@ -327,7 +330,8 @@ function navHTML(editing) {
   state.groups.forEach((g) => {
     const isTagGroup = g.kind === 'tag';
     const items = isTagGroup ? state.tags : state.categories.filter((c) => c.group_id === g.id);
-    html += `<div class="nav-group${editing ? '' : ' is-pills'}">`;
+    /* 非编辑态：分类分组是两列卡片网格，标签分组保持药丸（chip）样式 */
+    html += `<div class="nav-group${editing ? '' : isTagGroup ? ' is-tag-chips' : ' is-pills'}">`;
 
     if (editing) {
       html += `<div class="nav-group-head">
@@ -557,7 +561,7 @@ function navRow({ type, id, label, count, icon, hue, active, editable }) {
   }
   const dot = hue ?? ICON_HUE[icon] ?? 262;
   return `<button class="nav-item nav-pill ${active ? 'is-active' : ''}" data-nav="${type}" ${id ? `data-id="${id}"` : ''}>
-    <span class="nav-dot" style="--hue:${dot}"></span>
+    <span class="nav-grip" style="--hue:${dot}">${NAV_GRIP}</span>
     <span class="nav-label">${esc(label)}</span>
     <span class="nav-count">${count}</span>
   </button>`;
@@ -1012,10 +1016,11 @@ function saveSideFold() {
   }
 }
 
-/* 一行小标签：文字 + × 移除按钮；末尾永远跟一个虚线「＋」 */
-function sideChip(label, offAttr, title) {
+/* 一行小标签：彩色圆点 + 文字 + × 移除按钮，外形与侧栏药丸一致 */
+function sideChip(label, offAttr, title, hue) {
   return (
-    `<span class="side-chip"><span class="side-chip-txt">${label}</span>` +
+    `<span class="side-chip"><span class="side-chip-dot" style="--hue:${Number(hue) || 220}"></span>` +
+    `<span class="side-chip-txt">${label}</span>` +
     `<button class="side-chip-x" ${offAttr} title="${esc(title)}" aria-label="${esc(title)}">×</button></span>`
   );
 }
@@ -1028,13 +1033,13 @@ function sideChipsHTML(kind, n) {
   if (kind === 'tag') {
     const list = (n.tags || []).map(tagById).filter(Boolean);
     const chips = list
-      .map((t) => sideChip(`#${esc(t.name)}`, `data-tag-off="${t.id}"`, `移除标签 ${t.name}`))
+      .map((t) => sideChip(`#${esc(t.name)}`, `data-tag-off="${t.id}"`, `移除标签 ${t.name}`, t.hue))
       .join('');
     return (chips || '<span class="side-chip-empty">未添加</span>') + addBtn;
   }
   const list = catsOf(n);
   const chips = list
-    .map((c) => sideChip(esc(c.name), `data-cat-off="${c.id}"`, `移除分类 ${c.name}`))
+    .map((c) => sideChip(esc(c.name), `data-cat-off="${c.id}"`, `移除分类 ${c.name}`, ICON_HUE[c.icon]))
     .join('');
   return (chips || '<span class="side-chip-empty">未分类</span>') + addBtn;
 }
