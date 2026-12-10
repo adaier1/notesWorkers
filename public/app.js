@@ -110,11 +110,17 @@ const state = {
 };
 
 /* -------------------------------- 字号控件 -------------------------------- */
-/* 平时收起，只露一个三角；点开才显示卡片和滑块。展开状态记忆在 localStorage */
+/* 设置 → 基础里的一排百分比按钮，80% ~ 150%，选择记在 localStorage */
 const FS_KEY = 'notes.fontScale';
-const FS_OPEN_KEY = 'notes.fontCtlOpen';
-const FS_MIN = 85;
-const FS_MAX = 135;
+const FS_MIN = 80;
+const FS_MAX = 150;
+const FS_STEP = 10;
+
+function fontSteps() {
+  const list = [];
+  for (let v = FS_MIN; v <= FS_MAX; v += FS_STEP) list.push(v);
+  return list;
+}
 
 function readFontScale() {
   const n = Number(localStorage.getItem(FS_KEY));
@@ -122,27 +128,36 @@ function readFontScale() {
   return Math.min(FS_MAX, Math.max(FS_MIN, Math.round(n)));
 }
 
+/* 80/90/…/150；若历史值不在网格上（旧滑块存的 105 之类），也补一个按钮出来 */
+function renderFontSteps() {
+  const box = $('#fontSteps');
+  if (!box) return;
+  const cur = readFontScale();
+  const list = fontSteps();
+  if (!list.includes(cur)) list.push(cur);
+  list.sort((a, b) => a - b);
+  box.innerHTML = list
+    .map(
+      (v) =>
+        `<button type="button" class="font-step${v === cur ? ' is-active' : ''}" data-fs="${v}" aria-pressed="${
+          v === cur
+        }">${v}%</button>`,
+    )
+    .join('');
+}
+
 function setFontScale(pct, persist = true) {
   const v = Math.min(FS_MAX, Math.max(FS_MIN, Math.round(pct)));
   document.documentElement.style.setProperty('--fs', String(v / 100));
-  const input = $('#fontScale');
-  const out = $('#fontScaleVal');
-  if (input) {
-    input.value = String(v);
-    // 滑块已填充的轨道：0% 对应 FS_MIN，100% 对应 FS_MAX
-    input.style.setProperty('--p', `${((v - FS_MIN) / (FS_MAX - FS_MIN)) * 100}%`);
+  const box = $('#fontSteps');
+  if (box) {
+    box.querySelectorAll('[data-fs]').forEach((btn) => {
+      const on = Number(btn.dataset.fs) === v;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    });
   }
-  if (out) out.textContent = `${v}%`;
   if (persist) localStorage.setItem(FS_KEY, String(v));
-}
-
-function setFontCtlOpen(open, persist = true) {
-  const ctl = $('#fontCtl');
-  const btn = $('#fontCtlToggle');
-  if (!ctl) return;
-  ctl.dataset.open = open ? 'true' : 'false';
-  if (btn) btn.setAttribute('aria-expanded', String(!!open));
-  if (persist) localStorage.setItem(FS_OPEN_KEY, open ? '1' : '0');
 }
 
 /* --------------------------------- 请求 ---------------------------------- */
@@ -3186,23 +3201,14 @@ function bindEvents() {
     });
   }
 
-  // 全页面字号：三角展开/收起 + 滑块
-  const fsToggle = $('#fontCtlToggle');
-  if (fsToggle) {
-    fsToggle.addEventListener('click', () => {
-      const open = $('#fontCtl').dataset.open !== 'true';
-      setFontCtlOpen(open);
-      if (open) $('#fontScale').focus();
+  // 全页面字号：设置页里的一排百分比按钮
+  const fsBox = $('#fontSteps');
+  if (fsBox) {
+    fsBox.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-fs]');
+      if (btn) setFontScale(Number(btn.dataset.fs));
     });
   }
-  const fsInput = $('#fontScale');
-  if (fsInput) {
-    fsInput.addEventListener('input', (e) => setFontScale(Number(e.target.value)));
-    // 双击复位
-    fsInput.addEventListener('dblclick', () => setFontScale(100));
-  }
-  const fsVal = $('#fontScaleVal');
-  if (fsVal) fsVal.addEventListener('dblclick', () => setFontScale(100));
 
   // 设置页
   $('#settingsBtn').addEventListener('click', openSettings);
@@ -3703,8 +3709,8 @@ async function toggleLink(targetId) {
 
 /* --------------------------------- 启动 ---------------------------------- */
 async function boot() {
+  renderFontSteps();
   setFontScale(readFontScale(), false);
-  setFontCtlOpen(localStorage.getItem(FS_OPEN_KEY) === '1', false);
   bindEvents();
   try {
     const me = await api('/me');

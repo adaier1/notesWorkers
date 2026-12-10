@@ -37,16 +37,6 @@
       <div class="side-scroll" id="navBody"></div>
 
       <div class="side-actions">
-        <div class="font-ctl" id="fontCtl" data-open="false">
-          <div class="font-ctl-head">
-            <span class="font-ctl-label">字号</span>
-            <span class="font-ctl-val" id="fontScaleVal">100%</span>
-            <button class="font-ctl-toggle" id="fontCtlToggle" type="button" aria-expanded="false" aria-controls="fontScale" title="调整字号">
-              <svg viewBox="0 0 8 8" aria-hidden="true"><path d="M2.6 1.2 6.4 4 2.6 6.8z" /></svg>
-            </button>
-          </div>
-          <input type="range" id="fontScale" min="85" max="135" step="5" value="100" aria-label="全页面字号" />
-        </div>
         <button class="btn-dark btn-block" id="editNavBtn">编辑导航</button>
         <button class="btn-ghost btn-block" id="settingsBtn">设置</button>
       </div>
@@ -136,6 +126,18 @@
             </div>
 
             <div class="settings-panel" data-spanel="basic">
+            <section class="settings-section">
+              <div class="section-head">
+                <h2>外观</h2>
+                <p>页面字号会影响整个界面的文字大小，点一下立刻生效，下次打开还是这个大小。</p>
+              </div>
+
+              <div class="row row-stack">
+                <div class="row-label">页面字号<span>80% ~ 150%</span></div>
+                <div class="font-steps" id="fontSteps" role="group" aria-label="页面字号"></div>
+              </div>
+            </section>
+
             <section class="settings-section">
               <div class="section-head">
                 <h2>账号与安全</h2>
