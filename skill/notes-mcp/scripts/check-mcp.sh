@@ -107,3 +107,10 @@ if printf '%s\n' "$NAMES" | grep -qx "search_notes_advanced"; then
 else
   echo "· 服务端 1.x：只有基础工具，检索/关联维护的新接口不可用（升级 Worker 后可用）"
 fi
+
+# 2.2 备份工具：有就能配 WebDAV 自动备份，没有就去网页设置里手动配
+if printf '%s\n' "$NAMES" | grep -qx "configure_webdav_backup"; then
+  echo "✓ 备份工具可用（2.2）：可配 WebDAV 自动备份 / 立即备份 / 清理旧备份"
+else
+  echo "· 没有备份工具（2.2 才有）：自动备份请到网页「设置 → 备份」里配"
+fi

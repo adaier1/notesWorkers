@@ -14,7 +14,7 @@
 SKILL.md                       调度规则：铁律、主流程、意图分流
 INSTALL.md                     本文件（装完可以不留）
 references/
-  mcp-tools.md                 18 个工具的实测行为、参数与能力边界
+  mcp-tools.md                 22 个工具的实测行为、参数与能力边界
   note-templates.md            8 套笔记模板
   category-rules.md            分类与标签规则、同义词
   deduplication.md             URL 规范化与判重
@@ -163,9 +163,9 @@ bash -n "$DEST/scripts/check-mcp.sh" && bash -n "$DEST/scripts/health-check.sh" 
 
 ## 5. 连笔记库（不做这步，技能不会干活）
 
-技能装好只代表 agent 知道怎么写，写库还得连上 MCP。**这份技能是「先验通道再干活」的设计**：每次接到任务会先确认核心四件套（`create_note` / `search_notes` / `get_note` / `update_note`）能调通（服务端是 2.0 的话还会有 13 个扩展工具，检索、反向链接、统计都走它们），没连上就停下来让你先接入，不会先整理一堆再告诉你存不进去。所以装完顺手把这一步做掉最省事。
+技能装好只代表 agent 知道怎么写，写库还得连上 MCP。**这份技能是「先验通道再干活」的设计**：每次接到任务会先确认核心四件套（`create_note` / `search_notes` / `get_note` / `update_note`）能调通（服务端是 2.0 的话还会有 13 个扩展工具，检索、反向链接、统计都走它们；2.2 起再加 4 个备份工具，可以把整库自动备份到 WebDAV），没连上就停下来让你先接入，不会先整理一堆再告诉你存不进去。所以装完顺手把这一步做掉最省事。
 
-向用户要那条带密钥的地址（应用里「设置 → MCP 服务」复制）：
+向用户要那条带密钥的地址（应用里「设置 → Agent」复制）：
 
 ```bash
 NOTES_MCP_URL='https://<域名>/mcp?key=<密钥>' bash "<DEST>/scripts/health-check.sh"

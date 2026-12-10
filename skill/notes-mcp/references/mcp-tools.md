@@ -4,7 +4,8 @@
 
 > 2.0 起共 **18 个工具**：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）
 > 名字、参数、返回文本**一字未改**；新增 13 个（搜索、关联、统计、维护）。
-> 老客户端只认原来 5 个也能继续用，只是拿不到新能力。
+> 2.2 又加 4 个备份工具（`get_backup_config` `configure_webdav_backup` `run_backup_now` `prune_backups`），
+> 现在共 **22 个**。老客户端只认原来 5 个也能继续用，只是拿不到新能力。
 
 ## 端点与鉴权
 
@@ -12,7 +13,7 @@
 https://<你的域名>/mcp?key=<密钥>
 ```
 
-- 密钥在笔记应用「设置 → MCP 服务」查看 / 复制 / 重新生成。
+- 密钥在笔记应用「设置 → Agent」查看 / 复制 / 重新生成。
 - 也支持 `Authorization: Bearer <key>`，此时 URL 可以不带 `key`。
 - 协议：MCP Streamable HTTP，JSON-RPC 2.0，返回 `application/json`，**不开 SSE 长连接**。
 - 方法：`POST` 调用，`DELETE` 结束会话（204），`OPTIONS` 预检（204）。`GET` 返回 405。
@@ -30,7 +31,7 @@ https://<你的域名>/mcp?key=<密钥>
 | --- | --- |
 | `initialize` | 握手，回 `protocolVersion`、`capabilities.tools`、`serverInfo`（name `notes-workers`），以及一段 `instructions` |
 | `ping` | 存活检查，返回 `{}` |
-| `tools/list` | 全部工具定义（18 个） |
+| `tools/list` | 全部工具定义（22 个） |
 | `tools/call` | 调用工具 |
 | `prompts/list` / `resources/list` | 都返回空数组 |
 
@@ -286,6 +287,45 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 - 删除分类**不删笔记**，里面的笔记变成「未分类」。
 - 改名会重建受影响笔记的索引。
 
+## 备份与 WebDAV 自动备份（4 个工具）
+
+2.2 起新增。整库的**导出 / 导入只在网页「设置 → 备份」里做**（导入是覆盖式且不可撤销，属于高危操作，刻意没开放成工具）；MCP 这边只负责 **WebDAV 自动备份** 的配置与执行。
+
+### get_backup_config
+
+只读，无参数。返回一段文本：是否开启、地址、账号、密码「已保存 / 未设置」、目录、频率与执行时间（带 `UTC+08:00` 这类偏移）、保留天数、最近一次备份的时间 / 结果 / 文件名 / 体积。密码永远不回明文，这是设计如此。
+
+### configure_webdav_backup
+
+| 参数 | 说明 |
+| --- | --- |
+| `url` | WebDAV 根地址，如 `https://dav.jianguoyun.com/dav/`（坚果云、Nextcloud、群晖都行） |
+| `username` / `password` | 账号与应用密码；`password` 不传 = 沿用已保存的密码 |
+| `dir` | 备份目录，相对地址，默认 `notes`；不存在会逐级 `MKCOL` 创建 |
+| `frequency` | `daily` / `weekly` |
+| `hour` | 0–23，按 `tz_offset` 的时区算，默认 3 点 |
+| `weekday` | 每周模式：0=周日 … 6=周六，默认 1（周一） |
+| `keep_days` | 旧备份保留天数，`0` = 永久，默认 30 |
+| `tz_offset` | 相对 UTC 的分钟数，中国是 `480`，默认 480 |
+| `enabled` | 是否开启自动备份，不传 = 沿用当前状态 |
+| `verify` | 不传时：只要给了 `url` 或 `password` 就先验证 |
+
+**只传要改的字段**，其余保持不变（例如只调 `hour` 不会把地址和密码清掉）。`verify` 会先上传一个测试文件、成功后立刻删掉，**验证不过不会写库**，返回 `isError: true` + 原因（地址端口不对、账号密码错都会被拦下）。
+
+返回文本 = 完整配置摘要 +（验证过的话）`连接测试：通过`。
+
+⚠️ 密码以明文存在用户自己的 D1 `app_settings` 里，工具读不到也回不出明文。配置时提醒用户用网盘的**应用专用密码**，随时可吊销。
+
+### run_backup_now
+
+无参数，不等定时立即备份：打包 9 张表 → `PUT` 上传 → 按 `keep_days` 用 `PROPFIND` 列目录删超期文件。返回文件名、体积、清理数量。没配地址返回 `missing_url`。
+
+### prune_backups
+
+无参数，只清理不备份。删的是文件名形如 `notes-backup-YYYY-MM-DD-HH-mm-ss.json` 且早于保留期的文件；网盘不支持 `PROPFIND` 时返回 `no_list`，此时清理不可用、上传不受影响。
+
+**这一块的边界**：没有「列出远程备份文件」「从远程拉回来恢复」「改备份文件名」的接口；要恢复只能把文件拿到本地，再走网页「设置 → 备份 → 从备份导入」。
+
 ## 能力边界（2.0 之后）
 
 | 想做的事 | 现在 | 做法 |
@@ -303,6 +343,11 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 | 知识库总体情况 | ✅ | `get_knowledge_stats` |
 | 移动分类分组 | ❌ | 分组调整只能在前端「编辑导航」 |
 | 读取采集时间 | ❌ | 用 `get_note` 里的「更新」时间 |
+| 整库导出 / 导入 | ❌ 只在网页 | 「设置 → 备份」导出 JSON、导入覆盖；MCP 不开放，避免误覆盖 |
+| 备份到 WebDAV | ✅（2.2） | `configure_webdav_backup` 配置 + `run_backup_now` 立即跑 |
+| 清理远程旧备份 | ✅（2.2） | `prune_backups`；网盘不支持 `PROPFIND` 时会失败 |
+| 查看备份是否配好 / 上次结果 | ✅（2.2） | `get_backup_config` |
+| 从远程备份恢复 | ❌ | 先把文件下载到本地，再在网页「设置 → 备份」导入 |
 
 ## 返回结构
 
@@ -337,6 +382,10 @@ curl -s -X POST "$URL" -H 'content-type: application/json' \
 # 只读验证 key + 数据库都能通
 curl -s -X POST "$URL" -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"get_knowledge_stats","arguments":{}}}'
+
+# 只读看备份配置（2.2+ 才有）
+curl -s -X POST "$URL" -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_backup_config","arguments":{}}}'
 ```
 
 也可以直接跑 `scripts/check-mcp.sh`（握手 + 工具清单）或 `scripts/health-check.sh`（含只读调用）。
@@ -355,3 +404,7 @@ curl -s -X POST "$URL" -H 'content-type: application/json' \
 | `source_url` 没存上 | 不是 http(s)，被 `safeUrl` 丢弃了（`ftp:`、`file:`、相对路径都不行） |
 | 搜不到刚写的词 | 索引是写入时同步的；若刚迁移过数据库且没回填，先跑一次 `npm run reindex`（回填前搜索会自动走 LIKE，功能不坏） |
 | `link_notes` 报 `target_not_found` | 目标 id 抄错了，或那篇已被删除；用 `search_notes_advanced` 重新拿 id |
+| `configure_webdav_backup` 报「连接测试没过」 | 地址／端口不对、账号密码错，或网盘不让 Worker 访问；先核对地址是否带 `/dav/` 这类路径。配置不会被写入，原配置保持 |
+| `tools/list` 里没有 4 个备份工具 | 服务端版本早于 2.2：备份就去网页「设置 → 备份」手动配，不影响写笔记 |
+| 配了自动备份但没按时跑 | cron 触发器要**重新部署**才生效；另外当天已成功过会跳过，失败则在下一个整点重试 |
+| `prune_backups` 返回 `no_list` | 网盘不支持 `PROPFIND` 列目录（少数轻量实现），清理不可用，让用户手动删 |

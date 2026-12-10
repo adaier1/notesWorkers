@@ -89,6 +89,11 @@ for t in d.get("result",{}).get("tools",[]): print(t["name"])
   else
     echo "       服务端 1.x：只有基础工具，新能力不可用"
   fi
+  if printf '%s\n' "$NAMES" | grep -qx "configure_webdav_backup"; then
+    echo "       备份工具可用（2.2）：可配 WebDAV 自动备份"
+  else
+    echo "       没有备份工具：自动备份请到网页「设置 → 备份」里配"
+  fi
 else
   echo "[2/3] · 没装 python，跳过工具校验（原始返回见下）"
   echo "$TOOLS"

@@ -2,7 +2,7 @@
 
 一个跑在 Cloudflare Workers 上的单用户私人笔记应用。界面是极简 SaaS 风格：灰底上的一体化白色外壳、左侧工作区导航（分类 / 标签 / 分组可自定义）、顶栏面包屑 + 搜索、下划线排序 Tab、细边框卡片，三平铺 / 网格 / 列表三种视图。首次打开是空库，分类和标签都由你自己建。
 
-数据存在你自己的 D1 里，访问需要口令，没有第三方能看到内容。
+数据存在你自己的 D1 里，访问需要口令，没有第三方能看到内容。整库可以导出 / 导入，也能按天或按周自动备份到自己的 WebDAV 网盘（坚果云、Nextcloud、群晖等）。
 
 ## 界面
 
@@ -24,9 +24,10 @@
 
 ```
 notesWorkers/
-├─ src/index.js      Worker：会话鉴权 + 全部 /api 接口 + 首次自动初始化
+├─ src/index.js      Worker：会话鉴权 + 全部 /api 接口 + MCP 端点 + 首次自动初始化
 ├─ src/search.js     全文搜索：CJK 切分、FTS5 查询、相关度、游标分页、LIKE 兜底
 ├─ src/links.js      笔记关联：[[标题]] 解析、note_links、反链、统计、孤立/失效检测
+├─ src/backup.js     备份：全量导出 / 覆盖式导入、WebDAV 上传与旧备份清理、定时判断
 ├─ public/           前端（无构建，纯静态）
 │  ├─ index.html
 │  ├─ styles.css
@@ -36,7 +37,7 @@ notesWorkers/
 │  ├─ prepare-config.js  部署前注入 D1 id、校验配置与密钥
 │  └─ reindex.mjs        迁移后重建搜索索引与关联（幂等、可分页续跑）
 ├─ tests/
-│  ├─ run.mjs            端到端测试（独立本地 D1，65 项）
+│  ├─ run.mjs            端到端测试（独立本地 D1，73 项）
 │  └─ perf.mjs           性能测试（100/1000/5000/10000 篇）
 ├─ docs/                审计报告、API / MCP 文档、测试与性能报告、部署回滚说明
 ├─ .github/workflows/deploy.yml  GitHub Actions：迁移 D1 + 部署 Worker
@@ -49,7 +50,12 @@ notesWorkers/
 ## 功能
 
 - **账号密码登录**：初始账号 `admin` / `admin123`，首次登录自动写入 D1；密码用 PBKDF2-SHA256（2.5 万次迭代 + 随机盐）存储，登录签发 HMAC 签名的 HttpOnly Cookie，30 天会话；同一 IP 连续失败 10 次锁 10 分钟。
-- **设置（整页）**：侧边栏底部「设置」进入独立页面，当前分「账号与安全」「会话」两栏 —— 可改登录账号与密码（需验证当前密码，新密码至少 8 位），并显示当前账号、会话有效期与退出登录。新配置项按 `.settings-section` 往下加即可。
+- **设置（整页）**：侧边栏底部「设置」进入独立页面，顶部分成 **基础 / Agent / 备份** 三个分页 ——
+  - 基础：页面字号（80% ~ 150% 分段按钮，即时生效并记住选择）、账号与安全（改账号密码需验证当前密码，新密码至少 8 位）、会话（当前账号、30 天有效期、退出登录）。
+  - Agent：MCP 服务地址与密钥（见下方「MCP」）。
+  - 备份：全量导出 / 覆盖式导入、WebDAV 自动备份（见下方「备份与恢复」）。
+
+  新配置项按 `.settings-section` 往对应分页里加即可。
 - **导航完全自定义**：点左下「编辑导航」进入，分组名、分类名、图标（点图标循环切换）、顺序（↑↓）、增删；标签同样可改名 / 排序 / 删除，删除会自动从笔记上摘掉该标签。
 - **排序**：综合（置顶优先）、最近更新、字数最多、标题。时间排序按时间戳倒序，最新的永远在最上面；同一秒的按 id 兜底，顺序不会来回抖。
 - **回到页面自动同步**：切到别的窗口再回来（或从别的标签页切回），如果距上次拉取超过 8 秒，会静默重拉一次数据并重排列表 —— agent 用 MCP 写了新笔记、或另一台设备改过库，回来看到的就是最新顺序，阅读位置不跳。编辑态和弹框打开时不会打断。
@@ -66,7 +72,7 @@ notesWorkers/
 
 ## MCP：让 agent 直接写笔记
 
-设置页 →「MCP 服务」里有一条带密钥的地址，复制后加到支持 MCP 的客户端即可。
+设置页 →「Agent」分页里有一条带密钥的地址，复制后加到支持 MCP 的客户端即可。
 
 ```
 https://<你的域名>/mcp?key=<自动生成的密钥>
@@ -81,6 +87,10 @@ https://<你的域名>/mcp?key=<自动生成的密钥>
 | `get_note` | 按 id 读完整正文 |
 | `update_note` | 改标题 / 正文 / 分类 / 标签 / 状态；正文里同样可用 `[[笔记标题]]` 建立关联 |
 | `list_categories` | 列出分类与标签及笔记数 |
+| `get_backup_config` | 查看 WebDAV 自动备份配置与最近一次备份结果（密码只显示是否已设置） |
+| `configure_webdav_backup` | 让 agent 直接把 WebDAV 自动备份配好：地址、账号、密码、目录、每天 / 每周 + 执行时间、旧备份保留天数。只传要改的字段即可；默认先上传测试文件验证连接，失败不落库 |
+| `run_backup_now` | 不等定时，立刻备份一次并清理过期备份 |
+| `prune_backups` | 按当前保留天数手动清理远程旧备份 |
 
 典型用法：把一段文字或一个链接丢给 agent，让它先读原文、整理成 Markdown，再落库。例如：
 
@@ -97,7 +107,7 @@ agent 会抓取仓库页 → 写出「简介 / 特色 / 用法」小节 → 调�
 - **关联**：写入时顺手把库里真正相关的旧笔记用 `[[标题]]` 链进正文（判重的候选直接复用，最多 0–4 篇，关系说不清就不加），保存时服务端解析成**按 ID 存**的关系，阅读页显示双向关联；六种关系类型（引用/相关/上下级/来源/补充）可用 `link_notes` 标。标题对不上会标「未找到」，也可用 `[[id:uuid]]` 精确指定。
 - **维护**：服务端全文检索（`search_notes_advanced`，支持分类/标签/类型/状态/时间/是否有关联的组合筛选与翻页）、旧笔记补充与修订（改前必读，防覆盖）、`find_duplicate_notes` 查重、`get_backlinks` / `get_related_notes` 查双向关联、`find_orphan_notes` 找孤立笔记、`find_broken_links` 找失效链接、`get_knowledge_stats` 看库统计、`manage_tags` / `manage_categories` 治理标签与分类、批量导入。
 
-依赖 18 个 MCP 工具（原 5 个 + 2.0 新增 13 个），没有删除/批量接口的地方如实标注为「做不到」，并给出替代做法（归档用 `status: archived`）。
+依赖 18 个 MCP 工具（原 5 个 + 2.0 新增 13 个；服务端另有 4 个备份工具，技能里暂未使用），没有删除/批量接口的地方如实标注为「做不到」，并给出替代做法（归档用 `status: archived`）。
 
 **开工前先验通道**：技能的第一步是检查 notes MCP 的五个基础工具在当前会话里是否可用（顺带识别服务端是 1.x 还是 2.0，2.0 才走全文搜索与关联维护）。没连上就不采集、不整理、不写库，直接给三步接入指引（复制带密钥地址 → 客户端加 Streamable HTTP → 重开对话），绝不「先整理好等连上再补」，也不会假装写入成功。
 
@@ -158,6 +168,30 @@ NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts
 技能目录内部结构是固定的（`SKILL.md` + `references/` + `scripts/` + `config/`），变的只是它放在谁家目录下。完整判定规则见 `skill/notes-mcp/INSTALL.md`。
 
 装好后除了「把这个仓库整理成笔记」，还可以说「我之前存过 markitdown 吗」「给那篇补上新版本特性」「有没有重复的」「帮我整理下标签」。仓库里的这份是源文件，改过之后记得重跑一次安装（方式 0 或方式 1）才会同步到本机。
+
+## 备份与恢复
+
+设置 → 备份分两块。
+
+### 导出 / 导入
+
+- **导出**：`GET /api/backup/export` 按表导出 9 张内容表（分组、分类、标签、笔记含正文、分类/标签关联、笔记关联、失效引用、关联类型），下载为 `notes-backup-<时间戳>.json`。
+- **导入**：选一个备份文件 → 弹确认（写明备份时间、篇数）→ `POST /api/backup/import` **整体替换**当前内容（`auth` 与 `app_settings` 不动），随后清空并重建 FTS 索引、关联类型缺失时补回内置 6 种。兼容早期只有 `groups / categories / tags / notes` 的扁平备份。
+
+### WebDAV 自动备份
+
+填坚果云、Nextcloud、群晖等支持 WebDAV 的地址即可（坚果云地址形如 `https://dav.jianguoyun.com/dav/`，账号填登录邮箱 + 应用密码）。
+
+| 配置 | 说明 |
+| --- | --- |
+| 地址 / 账号 / 密码 | 密码只存服务端，接口只回「是否已设置」；页面留空表示沿用已保存的密码 |
+| 目录 | 相对地址，默认 `notes`；不存在会逐级 `MKCOL` 创建 |
+| 频率 + 时间 | 每天或每周（可选星期几）+ 几点（0–23），按浏览器时区换算后存成 `UTC 偏移` |
+| 清理旧备份 | 保留 7 / 30 / 90 天或永久；每次上传成功后用 `PROPFIND` 列目录，只删本站 `notes-backup-*.json` 中超期的文件 |
+
+- 调度靠 `wrangler.jsonc` 里每小时一次 cron（`:07`），**是否到点由应用层判断**：过了设定小时就补跑、当天成功过就跳过、失败会在下一个整点重试。改时间/频率不需要重新部署，但**首次启用 cron 触发器需要重新部署一次**。
+- 手动入口：设置页的「测试连接」（上传测试文件后立即删除）、「立即备份」；也提供了 `POST /api/backup/webdav/prune` 手动清理。
+- 不用页面也能配：MCP 的 `configure_webdav_backup` 一句话配好（Agent 侧），例如「帮我把备份配到坚果云，每天 3 点，保留 30 天」。
 
 ## 部署
 
@@ -240,7 +274,7 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 - `categories`：分类，归属某个分组，带 `icon` 与 `sort`
 - `tags`：标签，带 `hue`（色相，决定小圆点和标签底色）
 - `auth`：单行凭据表（`username / salt / hash / iterations`），由首次登录或设置页写入
-- `app_settings`：键值配置，目前只存 `mcp_key`
+- `app_settings`：键值配置，存 `mcp_key` 与备份相关键（`backup_url / backup_user / backup_pass / backup_dir / backup_freq / backup_hour / backup_weekday / backup_keep_days / backup_tz_offset / backup_last_*`）
 - `notes`：笔记，`tags` 存 JSON 数组；`excerpt` 和 `word_count` 在写入时由 Worker 生成
 - `note_categories`：笔记 ↔ 分类的关联表（一篇笔记可挂多个分类，`sort` 决定展示顺序）。`notes.category_id` 退化为「主分类」= 第一个勾选的分类，只为兼容旧逻辑保留
 - `note_tags`（2.0）：笔记 ↔ 标签，从 `notes.tags` JSON 回填、写入时双写；按标签筛选与计数走索引，不再全表 LIKE
@@ -294,6 +328,14 @@ GET    /api/tags               标签 / 分类目录（带计数）
 POST   /api/admin/reindex      ?what=fts|links|all&offset=&limit=   重建索引（幂等）
 POST   /api/admin/links        只重建 [[标题]] → note_links
 POST   /api/admin/dedupe       清理重复关联 / 悬挂记录
+
+GET    /api/backup/export      全量表备份，下载 notes-backup-<时间戳>.json
+POST   /api/backup/import      { backup: <导出的 JSON> } 覆盖式恢复（重建 FTS）
+GET    /api/backup/webdav      当前 WebDAV 配置 + 最近一次备份结果（密码脱敏）
+POST   /api/backup/webdav      保存配置（只传要改的字段；缺省沿用）
+POST   /api/backup/webdav/test 用当前配置试传一个测试文件
+POST   /api/backup/webdav/run  立刻备份一次（含按保留天数清理）
+POST   /api/backup/webdav/prune 只清理过期备份
 ```
 
 `GET /api/bootstrap?lean=1`、`GET /api/notes?lean=1` 不返回正文（本站前端用），打开详情时再 `GET /api/notes/:id`。完整参数与返回结构见 **`docs/api-2.0.md`**，MCP 工具见 **`docs/mcp-2.0.md`**，上线步骤见 **`docs/deploy-2.0.md`**。
@@ -308,6 +350,9 @@ POST   /api/admin/dedupe       清理重复关联 / 悬挂记录
 - **初始密码是公开的**（`admin123`），部署完必须第一时间改掉；设置页会一直提示，直到你换掉它。
 - 忘记密码时：删掉 `auth` 表那一行（`DELETE FROM auth`），下次登录会用 `admin` / `admin123` 重新初始化。
 - MCP 端点只认 URL 里的密钥，务必走 HTTPS；密钥一旦贴到别处就等于把写笔记的权限给出去了，记得在设置里重新生成。
+- 备份的 WebDAV 密码以明文存在你自己的 D1 的 `app_settings` 里（单用户库，没有额外的加密层）；不放心可以用网盘的「应用专用密码」，随时可吊销。
+- 自动备份依赖 cron 触发器，`wrangler.jsonc` 已写入 `triggers.crons`，**改了触发器必须重新部署**；本地调试用 `wrangler dev --test-scheduled` 配合 `/__scheduled?cron=7+*+*+*+*` 触发。
+- 导入是覆盖式的：会清空现有分组 / 分类 / 标签 / 笔记 / 关联，建议先导出一份；导出文件里含正文，注意存放位置。
 
 ## License
 

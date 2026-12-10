@@ -1,6 +1,6 @@
 # 知识库维护
 
-八个维护模式。2.0 起工具有 18 个：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）+ 新 13 个（`search_notes_advanced` `list_notes` `list_tags` `manage_tags` `manage_categories` `link_notes` `unlink_notes` `get_backlinks` `get_related_notes` `find_orphan_notes` `find_broken_links` `get_knowledge_stats` `find_duplicate_notes`）。
+九个维护模式。2.2 起工具有 22 个：原有 5 个（`create_note` `search_notes` `get_note` `update_note` `list_categories`）+ 2.0 新增 13 个（`search_notes_advanced` `list_notes` `list_tags` `manage_tags` `manage_categories` `link_notes` `unlink_notes` `get_backlinks` `get_related_notes` `find_orphan_notes` `find_broken_links` `get_knowledge_stats` `find_duplicate_notes`）+ 2.2 备份 4 个（`get_backup_config` `configure_webdav_backup` `run_backup_now` `prune_backups`）。
 
 先记住三条基础设施限制：
 
@@ -225,6 +225,27 @@ list_notes(status: "active", limit: 50) / search_notes_advanced(from: "2025-01-0
 - 批量改标签时注意 `tags` 整体替换：`新标签 = 旧标签去掉要删的 + 要加的`。
 - 批量归档用 `status: "archived"`，一次别超过 10 篇，改完让用户在前端确认。
 
+## 9. 备份（WebDAV 自动备份）
+
+**先分清两件事**：整库导出 / 导入是网页功能（「设置 → 备份」），MCP 只管 WebDAV 自动备份。
+
+配置（用户说「帮我备份到坚果云 / 配一下自动备份」）：
+
+```
+1. get_backup_config        → 先看现状：开没开、有没有地址、上次结果
+2. 缺什么问什么：地址（坚果云 https://dav.jianguoyun.com/dav/）、账号（登录邮箱）、
+   应用专用密码、目录（默认 notes）、频率（每天 / 每周）、几点、保留几天
+3. configure_webdav_backup  → 一次传齐；有地址或密码时默认先验证连接，失败不落库
+4. run_backup_now           → 配完立刻跑一次，确认真的能写进网盘
+5. 回报：开没开 / 地址 / 目录 / 时间（带时区）/ 保留天数 / 最近一次结果
+```
+
+- 只改某一项（比如把时间从 3 点改到 5 点）：只传那个字段，别把地址密码再传一遍（传空串会清空密码）。
+- 保留天数：`7` / `30` / `90` / `0`（永久）。上传成功后会顺带清理超期文件，清理数量在返回里。
+- 用户问「备份成功了吗」→ `get_backup_config` 的「最近一次」就是答案，别再跑一次备份。
+- 用户要「恢复」→ MCP 做不到：让他把备份文件下载下来，在网页「设置 → 备份 → 从备份导入」，并提醒是覆盖式、先导出当前一份。
+- 用户问「网盘里都有哪些备份」→ 也没有列表接口，只能靠网盘自己的界面看。
+
 ---
 
 ## 汇总：模式 → 工具序列
@@ -243,3 +264,6 @@ list_notes(status: "active", limit: 50) / search_notes_advanced(from: "2025-01-0
 | 分类整理 | `list_tags` / `list_categories` → 报告 → `manage_tags` / `manage_categories` / `update_note` ×N |
 | 审查 | `list_notes` / `search_notes_advanced` → `get_note` ×≤10 → 报告 |
 | 批量 | 循环 `create_note` / `update_note`，逐条校验 |
+| 备份配置 | `get_backup_config` →（问缺的字段）→ `configure_webdav_backup` → `run_backup_now` |
+| 备份状态 | `get_backup_config` |
+| 清理旧备份 | `prune_backups` |
