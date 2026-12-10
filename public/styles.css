@@ -1937,6 +1937,13 @@ input, select, textarea { font-family: inherit; }
 }
 .settings-head p { margin: 6px 0 0; font-size: calc(11.5px * var(--fs)); color: var(--muted); line-height: 1.6; }
 
+/* 设置内分页：基础 / Agent / 备份，沿用列表页的胶囊分段控件 */
+.settings-tabs {
+  display: inline-flex;
+  margin: 0 0 16px;
+}
+.settings-panel[hidden] { display: none; }
+
 .settings-section {
   border: 1px solid var(--line);
   border-radius: var(--radius);
@@ -2034,6 +2041,75 @@ input, select, textarea { font-family: inherit; }
 }
 
 .form-err { margin: 0; min-height: 16px; font-size: calc(11.5px * var(--fs)); color: var(--danger); }
+
+/* ----------------------- 设置页：下拉、开关、按钮组 ----------------------- */
+.row-control select {
+  width: 100%;
+  height: 34px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 0 8px;
+  font-size: calc(12.5px * var(--fs));
+  color: var(--ink);
+  background: #fff;
+  outline: none;
+  cursor: pointer;
+}
+.row-control select:focus { border-color: #b9bec8; box-shadow: 0 0 0 3px rgba(22, 24, 29, 0.04); }
+
+.switch {
+  position: relative;
+  display: inline-flex;
+  width: 40px;
+  height: 22px;
+  cursor: pointer;
+}
+.switch input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+.switch-track {
+  position: absolute;
+  inset: 0;
+  border-radius: 999px;
+  background: #dfe2e9;
+  transition: background 0.16s;
+}
+.switch-track::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #fff;
+  box-shadow: 0 1px 3px rgba(16, 24, 40, 0.24);
+  transition: transform 0.16s;
+}
+.switch input:checked + .switch-track { background: var(--ink); }
+.switch input:checked + .switch-track::after { transform: translateX(18px); }
+.switch input:focus-visible + .switch-track { box-shadow: 0 0 0 3px rgba(22, 24, 29, 0.12); }
+
+.foot-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+
+/* 页脚左侧堆「错误提示 + 状态」，右侧放操作按钮 */
+.section-foot.foot-stack { align-items: flex-end; }
+.foot-status {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.foot-status .hint-text { line-height: 1.5; word-break: break-all; }
+
+.hint-text.is-ok { color: #2f7d4f; }
+.hint-text.is-err { color: var(--danger); }
 
 /* -------------------------------- 弹框 -------------------------------- */
 .modal {

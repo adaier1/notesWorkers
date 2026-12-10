@@ -32,6 +32,17 @@ import {
   createRelationType,
   deleteRelationType,
 } from './links.js';
+import {
+  exportBackupFile,
+  restoreBackup,
+  webdavPublicConfig,
+  saveWebdavConfig,
+  applyWebdavConfig,
+  testWebdavConnection,
+  runBackupNow,
+  runScheduledBackup,
+  pruneOldBackups,
+} from './backup.js';
 
 const enc = new TextEncoder();
 const COOKIE_NAME = 'ns_session';
@@ -59,6 +70,15 @@ export default {
     }
     // 非接口请求交给静态资源（未命中返回 public 内文件）
     return env.ASSETS.fetch(request);
+  },
+
+  /* 每小时醒一次（见 wrangler.jsonc 的 triggers），是否真备份由 backup_hours 决定 */
+  async scheduled(event, env, ctx) {
+    const run = runScheduledBackup(env).catch((err) =>
+      console.error('[scheduled backup]', err && err.stack ? err.stack : err),
+    );
+    if (ctx && ctx.waitUntil) ctx.waitUntil(run);
+    else await run;
   },
 };
 
@@ -394,6 +414,44 @@ async function handleApi(request, env, url) {
     if (method === 'POST' && id === 'mcp-key') return rotateMcpKey(env, url);
   }
   if (resource === 'bootstrap' && method === 'GET') return handleBootstrap(env, url);
+
+  /* ------------------------------- 备份 / 恢复 ------------------------------ */
+  if (resource === 'backup') {
+    if (id === 'export' && method === 'GET') return exportBackupFile(env);
+    if (id === 'import' && method === 'POST') {
+      let body = {};
+      try {
+        body = await request.json();
+      } catch {
+        body = {};
+      }
+      try {
+        const result = await restoreBackup(env, body.backup || body);
+        return json({ ok: true, ...result });
+      } catch (e) {
+        return json({ error: 'bad_backup', message: String((e && e.message) || e) }, 400);
+      }
+    }
+    if (id === 'webdav') {
+      if (method === 'GET') return json(await webdavPublicConfig(env));
+      if (method === 'POST' && !action) {
+        const res = await saveWebdavConfig(request, env);
+        return res.error ? json(res, 400) : json(res);
+      }
+      if (method === 'POST' && action === 'test') {
+        const res = await testWebdavConnection(env);
+        return res.error ? json(res, 502) : json(res);
+      }
+      if (method === 'POST' && action === 'run') {
+        const res = await runBackupNow(env);
+        return res.error ? json(res, 502) : json(res);
+      }
+      if (method === 'POST' && action === 'prune') {
+        const res = await pruneOldBackups(env);
+        return res.error ? json(res, 400) : json(res);
+      }
+    }
+  }
 
   /* ---------------------------- 2.0 搜索与关联 ---------------------------- */
   if (resource === 'search' && method === 'GET') return handleSearch(request, env, url);
@@ -1465,6 +1523,47 @@ const MCP_TOOLS = [
       properties: { limit: { type: 'number', description: '默认 20，最大 200' } },
     },
   },
+  {
+    name: 'get_backup_config',
+    title: '查看备份配置',
+    description:
+      '查看 WebDAV 自动备份的当前配置（地址、账号、目录、频率、执行时间、旧备份保留天数）和最近一次备份结果。密码只返回「是否已设置」，不返回明文。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'configure_webdav_backup',
+    title: '配置 WebDAV 自动备份',
+    description:
+      '替用户把 WebDAV 自动备份配好：支持坚果云（dav.jianguoyun.com/dav/）、Nextcloud、群晖等。只传需要改的字段，其余保持不变；verify 默认 true，会先上传一个测试文件确认地址与账号可用，失败则不保存。用户说「帮我自动备份到坚果云 / 网盘」时用这个工具，配完可以用 run_backup_now 立刻跑一次。密码保存在服务端，返回只显示是否已设置。',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        url: { type: 'string', description: 'WebDAV 根地址，例如 https://dav.jianguoyun.com/dav/' },
+        username: { type: 'string', description: 'WebDAV 用户名（坚果云填登录邮箱）' },
+        password: { type: 'string', description: 'WebDAV 密码 / 应用密码；不传表示沿用已保存的密码' },
+        dir: { type: 'string', description: '备份目录（相对地址，默认 notes；不存在会自动创建）' },
+        frequency: { type: 'string', enum: ['daily', 'weekly'], description: '备份频率：daily 每天 / weekly 每周，默认 daily' },
+        hour: { type: 'number', description: '执行时间的小时（0-23，按 tz_offset 时区算），默认 3 点' },
+        weekday: { type: 'number', description: '每周模式下星期几：0=周日、1=周一 … 6=周六，默认 1' },
+        keep_days: { type: 'number', description: '旧备份保留天数，0 表示永久保留，默认 30' },
+        tz_offset: { type: 'number', description: '用户时区相对 UTC 的分钟数（中国是 480），默认 480' },
+        enabled: { type: 'boolean', description: '是否开启自动备份，默认沿用当前状态' },
+        verify: { type: 'boolean', description: '保存前先测试连接，默认 true（传了地址或密码时）' },
+      },
+    },
+  },
+  {
+    name: 'run_backup_now',
+    title: '立即备份到 WebDAV',
+    description: '不等定时，马上把整库备份上传到 WebDAV，并按保留天数清理过期备份。返回文件名、体积和清理数量。',
+    inputSchema: { type: 'object', properties: {} },
+  },
+  {
+    name: 'prune_backups',
+    title: '清理远程旧备份',
+    description: '按当前「保留天数」手动清理 WebDAV 上的旧备份文件（只删本站 notes-backup-*.json），返回删除数量。',
+    inputSchema: { type: 'object', properties: {} },
+  },
 ];
 
 const MCP_TOOL_MAP = Object.fromEntries(MCP_TOOLS.map((t) => [t.name, t]));
@@ -2048,6 +2147,92 @@ async function toolFindDuplicateNotes(args, env) {
   return { text: lines.length ? lines.join('\n') : '没有发现重复笔记。' };
 }
 
+/* ---------------------------- 备份配置相关 MCP ---------------------------- */
+const WEEKDAY_NAMES = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+function tzText(off) {
+  const abs = Math.abs(Number(off) || 0);
+  return `UTC${off >= 0 ? '+' : '-'}${String(Math.floor(abs / 60)).padStart(2, '0')}:${String(abs % 60).padStart(2, '0')}`;
+}
+
+function backupScheduleText(cfg) {
+  const at = `${String(cfg.hour).padStart(2, '0')}:00`;
+  const when = cfg.freq === 'weekly' ? `每周${WEEKDAY_NAMES[cfg.weekday] || ''} ${at}` : `每天 ${at}`;
+  return `${when}（${tzText(cfg.tz)}）`;
+}
+
+function backupConfigText(cfg) {
+  const last =
+    cfg.last && cfg.last.at
+      ? `${new Date(cfg.last.at).toLocaleString('zh-CN', { hour12: false })} · ${cfg.last.status === 'ok' ? '成功' : '失败'}${
+          cfg.last.name ? ` · ${cfg.last.name}` : ''
+        }${cfg.last.msg ? ` · ${cfg.last.msg}` : ''}`
+      : '还没有执行过';
+  return [
+    `自动备份：${cfg.enabled ? '已开启' : '未开启'}`,
+    `地址：${cfg.url || '（未配置）'}`,
+    `账号：${cfg.user || '（未配置）'}｜密码：${cfg.has_pass ? '已保存' : '未设置'}`,
+    `目录：${cfg.dir || 'notes'}（相对地址）`,
+    `时间：${backupScheduleText(cfg)}`,
+    `保留：${cfg.keep ? `${cfg.keep} 天` : '永久保留'}`,
+    `最近一次：${last}`,
+  ].join('\n');
+}
+
+async function toolGetBackupConfig(args, env) {
+  const cfg = await webdavPublicConfig(env);
+  return { text: backupConfigText(cfg) };
+}
+
+async function toolConfigureWebdav(args, env) {
+  const patch = {};
+  if (args.url !== undefined) patch.url = String(args.url);
+  if (args.username !== undefined) patch.user = String(args.username);
+  if (args.password !== undefined) patch.pass = String(args.password);
+  if (args.dir !== undefined) patch.dir = String(args.dir);
+  if (args.frequency !== undefined) patch.freq = String(args.frequency);
+  if (args.hour !== undefined) patch.hour = Number(args.hour);
+  if (args.weekday !== undefined) patch.weekday = Number(args.weekday);
+  if (args.keep_days !== undefined) patch.keepDays = Number(args.keep_days);
+  if (args.tz_offset !== undefined) patch.tzOffset = Number(args.tz_offset);
+  if (args.enabled !== undefined) patch.enabled = !!args.enabled;
+
+  // 传了地址或密码，默认先验一次连接；只想改时间/保留天数就不折腾网盘
+  const verify = args.verify !== undefined ? !!args.verify : args.url !== undefined || args.password !== undefined;
+
+  const res = await applyWebdavConfig(env, patch, { verify });
+  if (res.error) return { error: true, text: `配置没有保存：${res.message}` };
+
+  return {
+    text: [
+      'WebDAV 自动备份已更新',
+      backupConfigText(res.config),
+      res.verified ? '连接测试：通过（测试文件已删除）' : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  };
+}
+
+async function toolRunBackupNow(args, env) {
+  const res = await runBackupNow(env);
+  if (res.error) return { error: true, text: `备份失败：${res.message}` };
+  return {
+    text: [
+      `已备份：${res.name}（${(res.size / 1024).toFixed(0)} KB）`,
+      res.deleted ? `清理旧备份 ${res.deleted} 份` : '没有需要清理的旧备份',
+    ].join('\n'),
+  };
+}
+
+async function toolPruneBackups(args, env) {
+  const res = await pruneOldBackups(env);
+  if (res.error) return { error: true, text: `清理失败：${res.message}` };
+  return {
+    text: res.deleted ? `已清理 ${res.deleted} 份超过 ${res.keep} 天的旧备份。` : '没有超过保留期的旧备份，不用清理。',
+  };
+}
+
 MCP_TOOL_MAP.create_note.run = toolCreateNote;
 MCP_TOOL_MAP.search_notes.run = toolSearchNotes;
 MCP_TOOL_MAP.get_note.run = toolGetNote;
@@ -2068,3 +2253,9 @@ MCP_TOOL_MAP.find_orphan_notes.run = toolFindOrphans;
 MCP_TOOL_MAP.find_broken_links.run = toolFindBrokenLinks;
 MCP_TOOL_MAP.get_knowledge_stats.run = toolGetKnowledgeStats;
 MCP_TOOL_MAP.find_duplicate_notes.run = toolFindDuplicateNotes;
+
+/* 备份 / WebDAV 配置 */
+MCP_TOOL_MAP.get_backup_config.run = toolGetBackupConfig;
+MCP_TOOL_MAP.configure_webdav_backup.run = toolConfigureWebdav;
+MCP_TOOL_MAP.run_backup_now.run = toolRunBackupNow;
+MCP_TOOL_MAP.prune_backups.run = toolPruneBackups;

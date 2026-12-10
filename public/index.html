@@ -128,6 +128,14 @@
               <p>账号、安全与数据。后续更多配置会继续加在这一页。</p>
             </div>
 
+            <!-- 设置内的分页导航：基础 / Agent / 备份 -->
+            <div class="tabs settings-tabs" id="settingsTabs" role="tablist" aria-label="设置分类">
+              <button type="button" class="sort-btn is-active" data-stab="basic" role="tab" aria-selected="true">基础</button>
+              <button type="button" class="sort-btn" data-stab="agent" role="tab" aria-selected="false">Agent</button>
+              <button type="button" class="sort-btn" data-stab="backup" role="tab" aria-selected="false">备份</button>
+            </div>
+
+            <div class="settings-panel" data-spanel="basic">
             <section class="settings-section">
               <div class="section-head">
                 <h2>账号与安全</h2>
@@ -185,7 +193,9 @@
                 <button class="btn-ghost danger" id="settingsLogout">退出登录</button>
               </div>
             </section>
+            </div>
 
+            <div class="settings-panel" data-spanel="agent" hidden>
             <section class="settings-section">
               <div class="section-head">
                 <h2>MCP 服务</h2>
@@ -210,6 +220,129 @@
                 <span class="hint-text">示例：帮我把这个 GitHub 仓库整理成笔记</span>
               </div>
             </section>
+            </div>
+
+            <div class="settings-panel" data-spanel="backup" hidden>
+            <section class="settings-section">
+              <div class="section-head">
+                <h2>导出 / 导入</h2>
+                <p>导出会把分组、分类、标签、笔记正文、关联全部打包成一份 JSON；导入会用文件内容整体替换当前笔记库（账号密码不受影响）。</p>
+              </div>
+
+              <div class="row">
+                <div class="row-label">全量导出<span>含正文与关联，文件可能比较大</span></div>
+                <div class="row-control right"><button class="btn-dark sm" id="exportBackup">导出 JSON</button></div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">从备份导入<span>会清空并重建现有内容，建议先导出一份</span></div>
+                <div class="row-control right">
+                  <input id="importFile" type="file" accept="application/json,.json" hidden />
+                  <button class="btn-ghost sm" id="importBackup">选择文件…</button>
+                </div>
+              </div>
+
+              <div class="section-foot">
+                <p class="form-err" id="backupMsg"></p>
+                <span class="hint-text">导入文件可以是本站导出的任意版本备份</span>
+              </div>
+            </section>
+
+            <section class="settings-section">
+              <div class="section-head">
+                <h2>WebDAV 自动备份</h2>
+                <p>填支持 WebDAV 的网盘（坚果云、Nextcloud、群晖等）地址，Worker 会按间隔自动把整库备份传上去，文件名带时间戳。</p>
+              </div>
+
+              <div class="row">
+                <div class="row-label">自动备份<span>需要先保存可用的地址与账号</span></div>
+                <div class="row-control right">
+                  <label class="switch"><input type="checkbox" id="bkEnabled" /><span class="switch-track"></span></label>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">WebDAV 地址<span>例如 https://dav.jianguoyun.com/dav/</span></div>
+                <div class="row-control"><input id="bkUrl" type="url" placeholder="https://…" autocomplete="off" /></div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">账号<span>WebDAV 用户名</span></div>
+                <div class="row-control"><input id="bkUser" type="text" autocomplete="off" spellcheck="false" /></div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">密码<span>留空表示沿用已保存的密码</span></div>
+                <div class="row-control"><input id="bkPass" type="password" autocomplete="new-password" placeholder="已保存的密码" /></div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">备份目录<span>相对地址，不存在会自动创建</span></div>
+                <div class="row-control"><input id="bkDir" type="text" placeholder="notes" autocomplete="off" spellcheck="false" /></div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">备份频率<span>Worker 每小时检查一次，到点后一小时内执行</span></div>
+                <div class="row-control">
+                  <select id="bkFreq">
+                    <option value="daily">每天</option>
+                    <option value="weekly">每周</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">备份时间<span>按下面的时区算</span></div>
+                <div class="row-control">
+                  <select id="bkHour"></select>
+                </div>
+              </div>
+
+              <div class="row" id="bkWeekdayRow" hidden>
+                <div class="row-label">星期几<span>只在「每周」时生效</span></div>
+                <div class="row-control">
+                  <select id="bkWeekday">
+                    <option value="1">周一</option>
+                    <option value="2">周二</option>
+                    <option value="3">周三</option>
+                    <option value="4">周四</option>
+                    <option value="5">周五</option>
+                    <option value="6">周六</option>
+                    <option value="0">周日</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">时区<span>按浏览器时区自动识别，用于换算触发时间</span></div>
+                <div class="row-control"><input id="bkTz" type="text" readonly /></div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">清理旧备份<span>上传成功后，删掉超过这个时间的备份</span></div>
+                <div class="row-control">
+                  <select id="bkKeep">
+                    <option value="7">保留 7 天</option>
+                    <option value="30">保留 30 天</option>
+                    <option value="90">保留 90 天</option>
+                    <option value="0">永久保留</option>
+                  </select>
+                </div>
+              </div>
+
+              <div class="section-foot foot-stack">
+                <div class="foot-status">
+                  <p class="form-err" id="bkMsg"></p>
+                  <span class="hint-text" id="bkLast">最近一次备份：—</span>
+                </div>
+                <div class="foot-btns">
+                  <button class="btn-ghost sm" id="bkTest">测试连接</button>
+                  <button class="btn-ghost sm" id="bkRun">立即备份</button>
+                  <button class="btn-dark sm" id="bkSave">保存配置</button>
+                </div>
+              </div>
+            </section>
+            </div>
           </div>
         </div>
       </div>

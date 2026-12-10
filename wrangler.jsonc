@@ -29,5 +29,11 @@
 
   "observability": {
     "enabled": true
+  },
+
+  // WebDAV 自动备份：每小时醒一次，是否真的上传由设置里的「备份间隔」决定
+  // （改了触发器要重新部署才生效；本地可用 POST /api/backup/webdav/run 手动验证）
+  "triggers": {
+    "crons": ["7 * * * *"]
   }
 }

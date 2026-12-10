@@ -86,6 +86,7 @@ const state = {
   q: '',
   editNav: false,
   route: 'list',   // list | detail | edit
+  settingsTab: 'basic', // basic | agent | backup
   currentId: null,
   note: null,      // 详情页用：按需拉回来的完整笔记（含正文与关联）
   draft: null,
@@ -2472,6 +2473,295 @@ async function rotateMcpKey() {
   }
 }
 
+/* ---------------------------- 设置页分页导航 ---------------------------- */
+/* 基础（账号 / 会话）· Agent（MCP）· 备份（导出）；默认停在基础页 */
+const SETTINGS_TABS = ['basic', 'agent', 'backup'];
+
+function setSettingsTab(name) {
+  const tab = SETTINGS_TABS.includes(name) ? name : 'basic';
+  state.settingsTab = tab;
+  const nav = $('#settingsTabs');
+  if (nav) {
+    nav.querySelectorAll('[data-stab]').forEach((btn) => {
+      const on = btn.dataset.stab === tab;
+      btn.classList.toggle('is-active', on);
+      btn.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+  }
+  document.querySelectorAll('.settings-panel[data-spanel]').forEach((el) => {
+    el.hidden = el.dataset.spanel !== tab;
+  });
+}
+
+/* 导出：走后端 /api/backup/export（全表备份，含正文 / 标签 / 关联） */
+async function exportBackup() {
+  const btn = $('#exportBackup');
+  const msg = $('#backupMsg');
+  if (msg) msg.textContent = '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '打包中…';
+  }
+  try {
+    const res = await fetch('/api/backup/export', { credentials: 'same-origin' });
+    if (res.status === 401) {
+      showLogin();
+      throw new Error('登录已过期，请重新登录');
+    }
+    if (!res.ok) {
+      const data = await res.json().catch(() => ({}));
+      throw new Error(data.message || data.error || '导出失败');
+    }
+    const blob = await res.blob();
+    const dispo = res.headers.get('content-disposition') || '';
+    const hit = /filename="?([^";]+)"?/.exec(dispo);
+    const name = hit ? hit[1] : `notes-backup-${Date.now()}.json`;
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
+    toast(`已导出 ${(blob.size / 1024).toFixed(0)} KB`);
+  } catch (e) {
+    if (msg) msg.textContent = e.message || '导出失败';
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '导出 JSON';
+    }
+  }
+}
+
+/* 导入：整体替换现有内容，先确认再传 */
+async function importBackupFile(file) {
+  const msg = $('#backupMsg');
+  if (msg) msg.textContent = '';
+  let payload;
+  try {
+    payload = JSON.parse(await file.text());
+  } catch {
+    if (msg) msg.textContent = '这个文件不是合法的 JSON';
+    return;
+  }
+
+  const noteCount =
+    (payload && payload.counts && payload.counts.notes) ||
+    (payload && payload.tables && Array.isArray(payload.tables.notes) && payload.tables.notes.length) ||
+    (payload && Array.isArray(payload.notes) ? payload.notes.length : 0);
+  const when = payload && payload.exported_at ? new Date(payload.exported_at).toLocaleString() : '未知时间';
+
+  const ok = await openAppModal({
+    title: '用备份覆盖当前笔记库？',
+    contentHTML:
+      `<p class="app-modal-text">备份时间：${esc(when)}，包含 ${esc(String(noteCount))} 篇笔记。</p>` +
+      `<p class="app-modal-text">导入后，现在的分组、分类、标签、笔记和关联都会被这份备份整体替换；账号与密码不受影响。此操作无法撤销。</p>`,
+    hint: '想留个后路的话，先取消并点「导出 JSON」存一份',
+    okText: '覆盖并导入',
+    cancelText: '取消',
+    danger: true,
+  });
+  if (ok !== true) {
+    const input = $('#importFile');
+    if (input) input.value = '';
+    return;
+  }
+
+  const btn = $('#importBackup');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '导入中…';
+  }
+  try {
+    const res = await api('/backup/import', { method: 'POST', body: { backup: payload } });
+    await loadData();
+    renderNav();
+    toast(`已导入 ${res.notes || noteCount} 篇笔记`);
+  } catch (e) {
+    if (msg) msg.textContent = e.message === 'unauthorized' ? '登录已过期，请重新登录' : e.message || '导入失败';
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '选择文件…';
+    }
+    const input = $('#importFile');
+    if (input) input.value = '';
+  }
+}
+
+/* --------------------------- WebDAV 自动备份 ---------------------------- */
+
+function tzOffsetMinutes() {
+  return -new Date().getTimezoneOffset();
+}
+
+function tzLabel(off) {
+  const sign = off >= 0 ? '+' : '-';
+  const abs = Math.abs(off);
+  const hh = String(Math.floor(abs / 60)).padStart(2, '0');
+  const mm = String(abs % 60).padStart(2, '0');
+  let name = '';
+  try {
+    name = Intl.DateTimeFormat().resolvedOptions().timeZone || '';
+  } catch {
+    name = '';
+  }
+  return `UTC${sign}${hh}:${mm}${name ? ` · ${name}` : ''}`;
+}
+
+/* 24 个小时选项，加载时铺一次 */
+function fillBackupHours() {
+  const sel = $('#bkHour');
+  if (!sel || sel.options.length) return;
+  for (let h = 0; h < 24; h += 1) {
+    const opt = document.createElement('option');
+    opt.value = String(h);
+    opt.textContent = `${String(h).padStart(2, '0')}:00`;
+    sel.appendChild(opt);
+  }
+  sel.value = '3';
+}
+
+function syncBackupWeekdayRow() {
+  const row = $('#bkWeekdayRow');
+  const freq = $('#bkFreq');
+  if (row && freq) row.hidden = freq.value !== 'weekly';
+}
+
+function backupFormBody() {
+  const body = {
+    enabled: $('#bkEnabled').checked,
+    url: $('#bkUrl').value.trim(),
+    user: $('#bkUser').value.trim(),
+    dir: $('#bkDir').value.trim(),
+    freq: $('#bkFreq').value,
+    hour: Number($('#bkHour').value) || 0,
+    weekday: Number($('#bkWeekday').value) || 0,
+    keepDays: Number($('#bkKeep').value) || 0,
+    tzOffset: tzOffsetMinutes(),
+  };
+  const pass = $('#bkPass').value;
+  if (pass) body.pass = pass; // 留空 = 沿用已保存的密码
+  return body;
+}
+
+function renderBackupLast(last) {
+  const el = $('#bkLast');
+  if (!el) return;
+  el.classList.remove('is-ok', 'is-err');
+  if (!last || !last.at) {
+    el.textContent = '最近一次备份：还没有';
+    return;
+  }
+  const when = new Date(last.at).toLocaleString();
+  if (last.status === 'ok') {
+    el.classList.add('is-ok');
+    const size = last.size ? ` · ${(last.size / 1024).toFixed(0)} KB` : '';
+    el.textContent = `最近一次备份：${when} · 成功${size}${last.name ? ` · ${last.name}` : ''}`;
+  } else {
+    el.classList.add('is-err');
+    el.textContent = `最近一次备份：${when} · 失败${last.msg ? ` · ${last.msg}` : ''}`;
+  }
+}
+
+async function loadBackupConfig() {
+  try {
+    const cfg = await api('/backup/webdav');
+    fillBackupHours();
+    $('#bkEnabled').checked = !!cfg.enabled;
+    $('#bkUrl').value = cfg.url || '';
+    $('#bkUser').value = cfg.user || '';
+    $('#bkDir').value = cfg.dir || 'notes';
+    $('#bkFreq').value = cfg.freq === 'weekly' ? 'weekly' : 'daily';
+    $('#bkHour').value = String(typeof cfg.hour === 'number' ? cfg.hour : 3);
+    $('#bkWeekday').value = String(typeof cfg.weekday === 'number' ? cfg.weekday : 1);
+    $('#bkKeep').value = String(typeof cfg.keep === 'number' ? cfg.keep : 30);
+    $('#bkTz').value = tzLabel(tzOffsetMinutes());
+    $('#bkPass').value = '';
+    $('#bkPass').placeholder = cfg.has_pass ? '已保存的密码（留空不改）' : '还没设置密码';
+    syncBackupWeekdayRow();
+    renderBackupLast(cfg.last);
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message, true);
+  }
+}
+
+async function pushBackupConfig() {
+  const res = await api('/backup/webdav', { method: 'POST', body: backupFormBody() });
+  if (res.config) {
+    $('#bkPass').value = '';
+    $('#bkPass').placeholder = res.config.has_pass ? '已保存的密码（留空不改）' : '还没设置密码';
+  }
+  return res;
+}
+
+async function saveBackupConfig() {
+  const msg = $('#bkMsg');
+  const btn = $('#bkSave');
+  if (msg) msg.textContent = '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '保存中…';
+  }
+  try {
+    await pushBackupConfig();
+    toast('已保存');
+  } catch (e) {
+    if (msg) msg.textContent = e.message || '保存失败';
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '保存配置';
+    }
+  }
+}
+
+async function testBackupConnection() {
+  const msg = $('#bkMsg');
+  const btn = $('#bkTest');
+  if (msg) msg.textContent = '正在测试…';
+  if (btn) btn.disabled = true;
+  try {
+    await pushBackupConfig();
+    const res = await api('/backup/webdav/test', { method: 'POST' });
+    if (msg) msg.textContent = res.message || '连接正常';
+    toast('WebDAV 连接正常');
+  } catch (e) {
+    if (msg) msg.textContent = e.message || '连接失败';
+    toast(e.message || '连接失败', true);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function runBackupNow() {
+  const msg = $('#bkMsg');
+  const btn = $('#bkRun');
+  if (msg) msg.textContent = '正在打包上传…';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '上传中…';
+  }
+  try {
+    await pushBackupConfig();
+    const res = await api('/backup/webdav/run', { method: 'POST' });
+    if (msg) msg.textContent = res.message || '已上传';
+    renderBackupLast({ at: new Date().toISOString(), status: 'ok', name: res.name, size: res.size });
+    toast('自动备份已完成');
+  } catch (e) {
+    if (msg) msg.textContent = e.message || '备份失败';
+    toast(e.message || '备份失败', true);
+    loadBackupConfig();
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '立即备份';
+    }
+  }
+}
+
 async function openSettings() {
   if (!(await leaveEditOk())) return;
   state.route = 'settings';
@@ -2482,11 +2772,15 @@ async function openSettings() {
   $('#setConfirm').value = '';
   $('#setErr').textContent = '';
   $('#setSessionUser').textContent = state.user || '—';
+  $('#backupMsg').textContent = '';
+  setSettingsTab(state.settingsTab);
   renderRoute();
   $('#content').scrollTop = 0;
   $('#mcpMsg').textContent = '';
   $('#mcpUrl').value = '加载中…';
+  $('#bkMsg').textContent = '';
   loadMcpInfo();
+  loadBackupConfig();
 }
 
 function closeSettings() {
@@ -2923,6 +3217,21 @@ function bindEvents() {
       saveSettings();
     }
   });
+  // 设置内分页：基础 / Agent / 备份
+  $('#settingsTabs').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-stab]');
+    if (btn) setSettingsTab(btn.dataset.stab);
+  });
+  $('#exportBackup').addEventListener('click', exportBackup);
+  $('#importBackup').addEventListener('click', () => $('#importFile').click());
+  $('#importFile').addEventListener('change', (e) => {
+    const file = e.target.files && e.target.files[0];
+    if (file) importBackupFile(file);
+  });
+  $('#bkSave').addEventListener('click', saveBackupConfig);
+  $('#bkTest').addEventListener('click', testBackupConnection);
+  $('#bkRun').addEventListener('click', runBackupNow);
+  $('#bkFreq').addEventListener('change', syncBackupWeekdayRow);
 
   // 新建（直接进入编辑页）
   $('#newNoteBtn').addEventListener('click', () => newNote());
