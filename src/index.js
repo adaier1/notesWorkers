@@ -1271,12 +1271,16 @@ const MCP_TOOLS = [
     name: 'create_note',
     title: '创建笔记',
     description:
-      '把整理好的内容写成一篇笔记。典型用法：用户分享一个链接（GitHub 仓库、文章、文档）或一段文字时，先用你自己的抓取能力读取原内容，整理成 Markdown（如「简介 / 特色 / 用法」小节），再调用本工具落库。category 传分类名，不存在会自动创建；tags 传标签名数组，也会自动创建。正文里可以用 [[另一篇笔记的标题]] 建立关联（也可 [[标题|显示文字]]），详情页会显示双向关联，所以写正文时如提到库里已有的笔记，优先用这种写法而不是纯文字。',
+      '把整理好的内容写成一篇笔记。典型用法：用户分享一个链接（GitHub 仓库、文章、文档）或一段文字时，先用你自己的抓取能力读取原内容，整理成 Markdown（如「简介 / 特色 / 用法」小节），再调用本工具落库。category 传分类名，不存在会自动创建；tags 传标签名数组，也会自动创建。正文里可以用 [[另一篇笔记的标题]] 建立关联（也可 [[标题|显示文字]]），详情页会显示双向关联，所以写正文时如提到库里已有的笔记，优先用这种写法而不是纯文字。正文里的外部链接写 Markdown 链接 [显示文字](https://...)（也支持裸网址 https://... / www.... 与 <https://...>），阅读页会自动渲染成可点击链接并在新窗口打开，仅放行 http(s) 与 mailto；不要写 HTML <a> 标签（会被转义为纯文本）。',
     inputSchema: {
       type: 'object',
       properties: {
         title: { type: 'string', description: '笔记标题，例如仓库名或文章标题' },
-        content: { type: 'string', description: 'Markdown 正文，可用 [[另一篇笔记的标题]] 关联已有笔记' },
+        content: {
+          type: 'string',
+          description:
+            'Markdown 正文。站内关联用 [[另一篇笔记的标题]]；外部链接用 [显示文字](https://...) 或直接写裸网址 https://... / www....，渲染后点击在新窗口打开（仅 http(s) / mailto）',
+        },
         category: {
           type: 'string',
           description:
@@ -1331,13 +1335,17 @@ const MCP_TOOLS = [
     name: 'update_note',
     title: '更新笔记',
     description:
-      '修改已有笔记的标题、正文、分类、标签或状态。只传需要改的字段。正文里可用 [[另一篇笔记的标题]] 建立关联（也可 [[标题|显示文字]]）。',
+      '修改已有笔记的标题、正文、分类、标签或状态。只传需要改的字段。正文里可用 [[另一篇笔记的标题]] 建立关联（也可 [[标题|显示文字]]）；外部链接写 [显示文字](https://...) 或裸网址 https://... / www....，渲染后点击在新窗口打开（仅 http(s) / mailto）。',
     inputSchema: {
       type: 'object',
       properties: {
         id: { type: 'string', description: '笔记 id' },
         title: { type: 'string' },
-        content: { type: 'string', description: '完整的新正文（Markdown），可用 [[另一篇笔记的标题]] 关联' },
+        content: {
+          type: 'string',
+          description:
+            '完整的新正文（Markdown）。站内关联用 [[另一篇笔记的标题]]；外部链接用 [显示文字](https://...) 或裸网址，渲染为可点击的新窗口外链（仅 http(s) / mailto）',
+        },
         category: { type: 'string', description: '分类名；不传 = 保持原值，传空字符串 = 移回「未分类」' },
         categories: {
           type: 'array',
@@ -1633,7 +1641,7 @@ async function mcpDispatch(msg, env) {
         capabilities: { tools: { listChanged: false } },
         serverInfo: { name: 'notes-workers', version: '1.0.0' },
         instructions:
-          '这是一个私人笔记库。用户分享链接或文字时：先用你自己的能力读取原文，整理成 Markdown（简介 / 特色 / 用法等小节），再调用 create_note 写入（原文 / 仓库地址放进 source_url，正文别再重复贴）；不确定是否已记录时先 search_notes。正文里提到库里已有的笔记时，用 [[笔记标题]] 建立关联（也可 [[标题|显示文字]]），详情页会显示双向关联。',
+          '这是一个私人笔记库。用户分享链接或文字时：先用你自己的能力读取原文，整理成 Markdown（简介 / 特色 / 用法等小节），再调用 create_note 写入（原文 / 仓库地址放进 source_url，正文别再重复贴）；不确定是否已记录时先 search_notes。正文里提到库里已有的笔记时，用 [[笔记标题]] 建立关联（也可 [[标题|显示文字]]），详情页会显示双向关联。正文里的外部链接写 [显示文字](https://...) 或直接写裸网址（也支持 <https://...>），阅读页会自动渲染成可点击链接并在新窗口打开；只放行 http(s) / mailto，不要写 HTML <a> 标签。',
       });
     }
     if (method === 'ping') return rpcResult(id, {});

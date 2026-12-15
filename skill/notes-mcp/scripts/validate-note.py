@@ -63,6 +63,12 @@ ID_REF = re.compile(r"[（(]\s*id[：:]?\s*`?([0-9a-fA-F][0-9a-fA-F-]{7,40})`?\s
 FENCE_BLOCK = re.compile(r"```[\s\S]*?```")
 INLINE_CODE = re.compile(r"`[^`\n]*`")
 
+# 正文外链：与应用前端 inlineMd 的渲染规则一致（仅 http(s) / mailto 会变成可点击链接）
+MD_LINK = re.compile(r"\[([^\]\n]+)\]\(\s*<?([^()\s<>]+(?:\([^()\s]*\)[^()\s<>]*)*)>?\s*\)")
+ANGLE_LINK = re.compile(r"<(https?://[^\s<>]+|mailto:[^\s<>]+)>", re.I)
+BAD_SCHEME = re.compile(r"^(?:javascript|data|vbscript|file):", re.I)
+HTML_ANCHOR = re.compile(r"<a\s[^>]*href\s*=", re.I)
+
 
 def norm_title(s):
     """和应用一致：去首尾空白、连续空白压成一个、转小写。"""
@@ -226,6 +232,20 @@ def check(note):
             oks.append("%d 个关联链接" % len(links))
         if ID_REF.search(content):
             warns.append("正文用「（id xxx）」交代关联，应改写成 [[标题]] 或 [[id:uuid]]")
+
+        # --- 正文外部链接 ---
+        ext_links = MD_LINK.findall(outside_code) + [(u, u) for u in ANGLE_LINK.findall(outside_code)]
+        bad_scheme = sorted({u for _, u in ext_links if BAD_SCHEME.match(u.strip())})
+        if bad_scheme:
+            warns.append(
+                "正文外链用了不支持的协议（仅 http(s)/mailto 会渲染成可点击链接）：%s"
+                % bad_scheme[0][:60]
+            )
+        good_links = [u for _, u in ext_links if not BAD_SCHEME.match(u.strip())]
+        if good_links:
+            oks.append("%d 个正文超链接" % len(good_links))
+        if HTML_ANCHOR.search(outside_code):
+            warns.append("正文里有 HTML <a> 标签，阅读页会转义成纯文本；请改用 [文字](https://...)")
 
     # --- 敏感信息与注入残留 ---
     haystack = content + "\n" + source_url + "\n" + " ".join(clean_tags)

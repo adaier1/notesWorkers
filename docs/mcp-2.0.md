@@ -28,6 +28,8 @@ curl -s "https://<你的域名>/mcp?key=$MCP_KEY" \
 | `update_note` | id + 任意字段 | 文本确认 |
 | `list_categories` | — | 分类与标签清单（带计数） |
 
+> 正文外部超链接（渲染层）：`[显示文字](https://...)`、`<https://...>` 以及直接写的裸网址 `https://...` / `www....`，阅读页与预览会自动渲染成可点击链接，统一 `target="_blank" rel="noopener noreferrer"` 在新窗口打开；仅放行 http(s) 与 mailto，`javascript:` / `data:` / `ftp:` 等保持纯文本。代码块与行内代码里的网址不解析；HTML `<a>` 会被转义为纯文本，应改用 Markdown 写法。旧笔记里已有的链接无需改写即自动生效。
+
 ### 新增（14）
 
 | 工具 | 参数 | 说明 |
@@ -95,6 +97,7 @@ curl -s "https://<你的域名>/mcp?key=$MCP_KEY" \
 
 - 写入前先 `search_notes_advanced` 判重（支持中文、标签、分类组合），比 `search_notes` 更准。
 - 新建笔记后如需挂关联：正文写 `[[标题]]`（保存时自动落库），或用 `link_notes` 明确指定 `relation_type`。
+- 引用外部文章 / 文档 / 工具时，在正文写 `[显示文字](https://...)`（或裸网址），阅读页会自动变成新窗口打开的外链；原文来源仍放 `source_url`，别写 HTML `<a>`。
 - 清理阶段：`find_orphan_notes` → 挑相关笔记 `link_notes`；`find_broken_links` → 改正文里的旧标题；`find_duplicate_notes` → 人工合并。
 
 ## 5. 与 Web API 的关系

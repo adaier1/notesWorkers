@@ -82,10 +82,10 @@ https://<你的域名>/mcp?key=<自动生成的密钥>
 
 | 工具 | 作用 |
 | --- | --- |
-| `create_note` | 写一篇笔记：`title`、`content`（Markdown）、`category` / `categories[]`、`tags[]`、`kind`、`status`、`pinned`、`source_url`（原文 / 仓库链接，显示在详情页「原文」一栏）。不传分类就落在侧栏固定的「未分类」入口；要归多个分类用 `categories`。分类和标签不存在会自动创建。正文里可用 `[[另一篇笔记的标题]]` 建立关联 |
+| `create_note` | 写一篇笔记：`title`、`content`（Markdown）、`category` / `categories[]`、`tags[]`、`kind`、`status`、`pinned`、`source_url`（原文 / 仓库链接，显示在详情页「原文」一栏）。不传分类就落在侧栏固定的「未分类」入口；要归多个分类用 `categories`。分类和标签不存在会自动创建。正文里可用 `[[另一篇笔记的标题]]` 建立关联；外部链接写 `[显示文字](https://...)` 或裸网址，阅读页自动渲染成新窗口打开的可点击外链 |
 | `search_notes` | 按关键词 / 分类查已有笔记，返回 id 与摘要 |
 | `get_note` | 按 id 读完整正文 |
-| `update_note` | 改标题 / 正文 / 分类 / 标签 / 状态；正文里同样可用 `[[笔记标题]]` 建立关联 |
+| `update_note` | 改标题 / 正文 / 分类 / 标签 / 状态；正文里同样可用 `[[笔记标题]]` 建立关联与 Markdown 超链接 |
 | `list_categories` | 列出分类与标签及笔记数 |
 | `get_backup_config` | 查看 WebDAV 自动备份配置与最近一次备份结果（密码只显示是否已设置） |
 | `configure_webdav_backup` | 让 agent 直接把 WebDAV 自动备份配好：地址、账号、密码、目录、每天 / 每周 + 执行时间、旧备份保留天数。只传要改的字段即可；默认先上传测试文件验证连接，失败不落库 |

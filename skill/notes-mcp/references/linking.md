@@ -34,6 +34,8 @@
 link_notes { source_id: "A", target_id: "B", relation_type: "supplements", label: "补了容器侧部署" }
 ```
 
+> 外部网址（文章、工具、文档）不是笔记关联，不要写进 `[[ ]]`：用 Markdown 超链接 `[显示文字](https://...)`，或直接写裸网址 `https://...` / `www....`。阅读页渲染时会变成可点击的外链，在新窗口打开（仅放行 http(s) / mailto）；`[[ ]]` 只用于库里已有的笔记。
+
 ### 何时用工具、何时写正文
 
 | 目的 | 做法 |
