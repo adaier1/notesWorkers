@@ -1272,11 +1272,12 @@ function editorHTML(d) {
         <button class="${state.tab === 'preview' ? 'is-active' : ''}" data-act="tab" data-tab="preview">预览</button>
       </div>
       <div class="ed-bar-right">
+        <button type="button" class="ed-tool" data-act="insert-link" title="插入链接（⌘/Ctrl + K）">${ICON_LINK}<span>链接</span></button>
         <span class="ed-count" id="edCount"></span>
       </div>
     </div>
 
-    <textarea id="noteContent" spellcheck="false" placeholder="用 Markdown 写：## 二级标题、**粗体**、- 列表、> 引用、| 表 | 格 |、[[笔记标题]] 关联、三个反引号包住代码块"></textarea>
+    <textarea id="noteContent" spellcheck="false" placeholder="用 Markdown 写：## 二级标题、**粗体**、- 列表、> 引用、| 表 | 格 |、[文字](https://...) 超链接、[[笔记标题]] 关联、三个反引号包住代码块"></textarea>
     <div class="preview md" id="notePreview" hidden></div>
 
     <div class="ed-actions">
@@ -1329,6 +1330,51 @@ function switchTab(tab, silent) {
     if (!silent) ta.focus();
   }
   $$('.ed-tabs button').forEach((b) => b.classList.toggle('is-active', b.dataset.tab === tab));
+}
+
+/* 在光标处 / 选区上插入 Markdown 超链接：工具栏「链接」按钮与 ⌘/Ctrl+K */
+function insertLink() {
+  const ta = $('#noteContent');
+  if (!ta || state.route !== 'edit') return;
+  if (state.tab !== 'write') switchTab('write', true);
+  const start = ta.selectionStart ?? ta.value.length;
+  const end = ta.selectionEnd ?? start;
+  const picked = ta.value.slice(start, end).trim();
+
+  openAppModal({
+    title: '插入链接',
+    desc: '正文里点击链接会在新窗口打开',
+    contentHTML: `<label class="app-field"><span>链接地址</span><input id="appModalInput" type="text" maxlength="2000" placeholder="https://example.com" autocomplete="off" spellcheck="false" /></label>
+      <label class="app-field"><span>显示文字<em>留空则直接显示网址</em></span><input id="appModalLinkText" type="text" maxlength="200" value="${esc(
+        picked,
+      )}" placeholder="链接文字" autocomplete="off" /></label>`,
+    hint: '支持 http(s) 与 mailto，裸域名自动补 https://',
+    okText: '插入',
+    read: () => {
+      const urlEl = $('#appModalInput');
+      const href = safeLinkHref(urlEl.value);
+      if (!href) {
+        urlEl.classList.add('is-err');
+        urlEl.focus();
+        setTimeout(() => urlEl.classList.remove('is-err'), 900);
+        return null;
+      }
+      return { href, label: ($('#appModalLinkText')?.value || '').trim() };
+    },
+  }).then((res) => {
+    if (!res || !res.href) return;
+    const cur = $('#noteContent');
+    if (!cur) return;
+    const label = (res.label || res.href).replace(/\s+/g, ' ').replace(/[\[\]]/g, '');
+    const mdLink = `[${label}](${res.href})`;
+    const s = Math.min(start, cur.value.length);
+    const e = Math.min(end, cur.value.length);
+    cur.value = cur.value.slice(0, s) + mdLink + cur.value.slice(e);
+    const caret = s + mdLink.length;
+    cur.focus();
+    cur.setSelectionRange(caret, caret);
+    updateCount();
+  });
 }
 
 function renderTagPicker() {
@@ -2077,35 +2123,109 @@ function noteLinksHTML(n) {
 }
 
 /* ------------------------------ 迷你 Markdown ----------------------------- */
+/* 正文外链：只放行 http(s) / mailto，裸域名补 https://，非法地址返回 null */
+function safeLinkHref(raw) {
+  const s = String(raw || '').trim();
+  if (!s) return null;
+  if (/^mailto:/i.test(s)) return /^mailto:[^\s<>"']+$/i.test(s) ? s : null;
+  return normalizeUrl(s);
+}
+
+/* 所有正文外链统一带 target="_blank"，点击在新窗口 / 新标签页打开 */
+function extAnchorHTML(href, labelHTML) {
+  return `<a class="md-link" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${labelHTML}</a>`;
+}
+
+/* 行内强调（输入须是已转义的 HTML 片段） */
+function emphHTML(out) {
+  return out
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>')
+    .replace(/~~([^~]+)~~/g, '<del>$1</del>');
+}
+
+/* 去掉裸网址末尾紧跟着的句读 / 不成对的右括号 */
+function trimUrlEnd(url) {
+  let s = url;
+  for (;;) {
+    const ch = s[s.length - 1];
+    if (!ch) break;
+    if (/[.,;:!?'"`]/.test(ch)) {
+      s = s.slice(0, -1);
+      continue;
+    }
+    if (ch === ')') {
+      const open = (s.match(/\(/g) || []).length;
+      const close = (s.match(/\)/g) || []).length;
+      if (close > open) {
+        s = s.slice(0, -1);
+        continue;
+      }
+    }
+    break;
+  }
+  return s;
+}
+
 function inlineMd(src) {
-  // 行内代码先抽出来，避免里面的 [[...]] / ** / * 被当成语法
-  const codes = [];
-  let out = esc(src).replace(/`([^`]+)`/g, (m, code) => {
-    codes.push(`<code>${code}</code>`);
-    return `\u0000c${codes.length - 1}\u0000`;
-  });
+  const tokens = [];
+  const hold = (html) => `\u0000t${tokens.push(html) - 1}\u0000`;
+  let text = String(src ?? '');
+
+  // 行内代码先抽出来，避免里面的链接 / [[...]] / ** / * 被当成语法
+  text = text.replace(/`([^`\n]+)`/g, (m, code) => hold(`<code>${esc(code)}</code>`));
+
   // [[笔记标题]] / [[笔记标题|显示文字]] → 站内跳转
-  out = out.replace(/\[\[([^\[\]|\n]{1,200})(?:\|([^\[\]\n]{1,200}))?\]\]/g, (m, title, label) => {
+  text = text.replace(/\[\[([^\[\]|\n]{1,200})(?:\|([^\[\]\n]{1,200}))?\]\]/g, (m, title, label) => {
     const t = title.trim();
-    const text = (label || '').trim() || t;
+    const labelText = (label || '').trim() || t;
     const target = resolveNoteByTitle(t);
     if (!target) {
-      return `<span class="wikilink is-missing" title="没有找到标题为「${esc(
-        unescHtml(t),
-      )}」的笔记">${text}</span>`;
+      return hold(
+        `<span class="wikilink is-missing" title="没有找到标题为「${esc(t)}」的笔记">${esc(labelText)}</span>`,
+      );
     }
-    return `<a class="wikilink" href="#note-${target.id}" data-note="${target.id}" title="打开《${esc(
-      target.title,
-    )}》">${text}</a>`;
+    return hold(
+      `<a class="wikilink" href="#note-${esc(target.id)}" data-note="${esc(target.id)}" title="打开《${esc(
+        target.title,
+      )}》">${esc(labelText)}</a>`,
+    );
   });
-  out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, text, url) =>
-    /^(https?:\/\/|mailto:)/i.test(url) ? `<a href="${esc(url)}" target="_blank" rel="noopener">${text}</a>` : text,
+
+  // [文字](https://...) → 外链（支持裸域名、<url> 写法与一层括号）
+  text = text.replace(/\[([^\]\n]+)\]\(\s*<?((?:[^()\s<>]|\([^()\s]*\))+)>?\s*\)/g, (m, label, url) => {
+    const href = safeLinkHref(url);
+    if (!href) return m;
+    return hold(extAnchorHTML(href, emphHTML(esc(label))));
+  });
+
+  // <https://...> / <mailto:...> 尖括号自动链接
+  text = text.replace(/<(https?:\/\/[^\s<>]+|mailto:[^\s<>]+)>/gi, (m, url) => {
+    const href = safeLinkHref(url);
+    if (!href) return m;
+    return hold(extAnchorHTML(href, esc(url)));
+  });
+
+  // 正文里直接写的裸网址（https://... / www....）也变成可点击的外链
+  text = text.replace(
+    /(^|[^A-Za-z0-9@._-])((?:https?:\/\/|www\.)[^\s<>"'“”‘’`，。；：！？、）】》」』]+)/gi,
+    (m, pre, rawUrl) => {
+      const display = trimUrlEnd(rawUrl);
+      if (!display) return pre + rawUrl;
+      const tail = rawUrl.slice(display.length);
+      const href = safeLinkHref(display);
+      if (!href) return pre + rawUrl;
+      return pre + hold(extAnchorHTML(href, esc(display))) + tail;
+    },
   );
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
-  out = out.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
-  out = out.replace(/~~([^~]+)~~/g, '<del>$1</del>');
-  out = out.replace(/\u0000c(\d+)\u0000/g, (m, i) => codes[Number(i)] || '');
-  return out;
+
+  const out = emphHTML(esc(text));
+  // 占位符可能嵌套（如链接文字里带行内代码），多还原几轮
+  let html = out;
+  for (let pass = 0; pass < 4 && html.includes('\u0000t'); pass++) {
+    html = html.replace(/\u0000t(\d+)\u0000/g, (m, i) => tokens[Number(i)] || '');
+  }
+  return html;
 }
 
 /* 表格：拆分单元格（支持 \| 转义，[[标题|显示文字]] 里的竖线不算分隔） */
@@ -3331,12 +3451,33 @@ function bindEvents() {
     else if (act === 'save') saveNote();
     else if (act === 'delete') deleteNote();
     else if (act === 'tab') switchTab(btn.dataset.tab);
+    else if (act === 'insert-link') insertLink();
     else if (act === 'pick-link') openLinkModal();
     else if (act === 'pin') {
       if (!state.draft) return;
       state.draft.pinned = state.draft.pinned ? 0 : 1;
       btn.classList.toggle('is-on', !!state.draft.pinned);
     }
+  });
+
+  // 编辑区粘贴链接：选中文字后直接粘贴网址 → 变成 [选中文字](网址)
+  $('#detailView').addEventListener('paste', (e) => {
+    const ta = e.target;
+    if (!ta || ta.id !== 'noteContent') return;
+    const start = ta.selectionStart;
+    const end = ta.selectionEnd;
+    if (start == null || start === end) return;
+    const text = (e.clipboardData?.getData('text') || '').trim();
+    if (!text || /\s/.test(text)) return;
+    const href = safeLinkHref(text);
+    if (!href) return;
+    e.preventDefault();
+    const label = ta.value.slice(start, end).replace(/\s+/g, ' ').replace(/[\[\]]/g, '');
+    const mdLink = `[${label}](${href})`;
+    ta.value = ta.value.slice(0, start) + mdLink + ta.value.slice(end);
+    const caret = start + mdLink.length;
+    ta.setSelectionRange(caret, caret);
+    updateCount();
   });
 
   // 三个下拉的浮层：点外部 / 页面滚动 / 窗口变化时收起
@@ -3399,6 +3540,11 @@ function bindEvents() {
       return;
     }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      if (state.route === 'edit' && document.activeElement?.id === 'noteContent') {
+        e.preventDefault();
+        insertLink();
+        return;
+      }
       e.preventDefault();
       $('#search').focus();
       return;

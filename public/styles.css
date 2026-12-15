@@ -1394,6 +1394,14 @@ input, select, textarea { font-family: inherit; }
 }
 .md .md-table tbody tr:nth-child(even) td { background: var(--soft-2); }
 .md a { color: #2f5fa8; }
+.md a.md-link {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  text-decoration-color: rgba(47, 95, 168, 0.35);
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+.md a.md-link:hover { color: var(--link-hover); text-decoration-color: currentColor; }
 .md hr { border: 0; border-top: 1px solid var(--line); margin: 22px 0; }
 
 /* [[笔记标题]] 站内关联链接 */
@@ -1746,8 +1754,21 @@ input, select, textarea { font-family: inherit; }
 }
 .ed-count { font-size: calc(10.5px * var(--fs)); color: var(--muted-2); padding-bottom: 9px; }
 
-/* 编辑栏右侧：字数 */
+/* 编辑栏右侧：插入链接 / 字数 */
 .ed-bar-right { display: flex; align-items: center; gap: 12px; }
+.ed-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 0;
+  background: none;
+  padding: 0 0 9px;
+  font-size: calc(11px * var(--fs));
+  color: var(--muted);
+  cursor: pointer;
+}
+.ed-tool svg { width: 14px; height: 14px; }
+.ed-tool:hover { color: var(--ink); }
 
 #noteContent {
   width: 100%;
@@ -2317,6 +2338,7 @@ input, select, textarea { font-family: inherit; }
 }
 .app-field { display: flex; flex-direction: column; gap: 6px; padding: 8px 2px 2px; }
 .app-field > span { font-size: calc(10.5px * var(--fs)); color: var(--muted); }
+.app-field > span em { font-style: normal; color: var(--muted-2); margin-left: 6px; }
 .app-field input {
   height: 36px;
   border: 1px solid var(--line-2);
