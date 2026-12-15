@@ -2154,10 +2154,11 @@ function trimUrlEnd(url) {
       s = s.slice(0, -1);
       continue;
     }
-    if (ch === ')') {
-      const open = (s.match(/\(/g) || []).length;
-      const close = (s.match(/\)/g) || []).length;
-      if (close > open) {
+    if (ch === ')' || ch === ']') {
+      const open = ch === ')' ? '(' : '[';
+      const opens = s.split(open).length - 1;
+      const closes = s.split(ch).length - 1;
+      if (closes > opens) {
         s = s.slice(0, -1);
         continue;
       }
@@ -2206,9 +2207,10 @@ function inlineMd(src) {
     return hold(extAnchorHTML(href, esc(url)));
   });
 
-  // 正文里直接写的裸网址（https://... / www....）也变成可点击的外链
+  // 正文里直接写的裸网址（https://... / www....）也变成可点击的外链。
+  // 只吃 ASCII URL 合法字符，避免把紧跟其后的中文正文 / 标点一起吞进链接里
   text = text.replace(
-    /(^|[^A-Za-z0-9@._-])((?:https?:\/\/|www\.)[^\s<>"'“”‘’`，。；：！？、）】》」』]+)/gi,
+    /(^|[^A-Za-z0-9@._-])((?:https?:\/\/|www\.)[A-Za-z0-9\-._~:/?#\[\]@!$&'()*+,;=%]+)/gi,
     (m, pre, rawUrl) => {
       const display = trimUrlEnd(rawUrl);
       if (!display) return pre + rawUrl;
