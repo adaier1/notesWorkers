@@ -3209,8 +3209,8 @@ function setSegValue(id, value) {
   }
 }
 
-/* 备份时间滚轮：24 行整点，上下滚动 / 鼠标滚轮 / 键盘上下键 / 点击选择 */
-const WHEEL_ITEM_H = 42;
+/* 备份时间滚轮：横向排列 24 个整点，左右滚动 / 鼠标滚轮 / 键盘左右键 / 点击选择 */
+const WHEEL_ITEM_W = 72;
 let hourWheelReady = false;
 
 function highlightHourWheel(h) {
@@ -3232,9 +3232,9 @@ function setHourWheel(hour, smooth = false) {
   highlightHourWheel(h);
   const scroll = $('#bkHourScroll');
   if (!scroll) return;
-  const top = h * WHEEL_ITEM_H;
-  if (Math.abs(scroll.scrollTop - top) > 1) {
-    scroll.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+  const left = h * WHEEL_ITEM_W;
+  if (Math.abs(scroll.scrollLeft - left) > 1) {
+    scroll.scrollTo({ left, behavior: smooth ? 'smooth' : 'auto' });
   }
 }
 
@@ -3251,7 +3251,7 @@ function fillBackupHours() {
   const curVal = Number($('#bkHour')?.value);
   const cur = Number.isFinite(curVal) ? Math.min(23, Math.max(0, curVal)) : 3;
   highlightHourWheel(cur);
-  scroll.scrollTop = cur * WHEEL_ITEM_H;
+  scroll.scrollLeft = cur * WHEEL_ITEM_W;
 
   scroll.addEventListener('click', (e) => {
     const item = e.target.closest('.wheel-item');
@@ -3260,12 +3260,12 @@ function fillBackupHours() {
   scroll.addEventListener(
     'scroll',
     () => {
-      const h = Math.min(23, Math.max(0, Math.round(scroll.scrollTop / WHEEL_ITEM_H)));
+      const h = Math.min(23, Math.max(0, Math.round(scroll.scrollLeft / WHEEL_ITEM_W)));
       highlightHourWheel(h);
     },
     { passive: true },
   );
-  // 鼠标滚轮一次走一格；触屏 / 触控板仍可上下滑动，CSS scroll-snap 会吸附到整格
+  // 鼠标滚轮一次走一格；触屏 / 触控板横向滑动由原生滚动 + CSS scroll-snap 吸附到整格
   let wheelAcc = 0;
   let wheelLock = 0;
   scroll.addEventListener(
@@ -3273,7 +3273,8 @@ function fillBackupHours() {
     (e) => {
       e.preventDefault();
       const now = Date.now();
-      wheelAcc += e.deltaY;
+      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
+      wheelAcc += delta;
       if (now < wheelLock || Math.abs(wheelAcc) < 24) return;
       const dir = wheelAcc > 0 ? 1 : -1;
       wheelAcc = 0;
@@ -3285,11 +3286,13 @@ function fillBackupHours() {
     { passive: false },
   );
   $('#bkHourWheel')?.addEventListener('keydown', (e) => {
-    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    const prev = e.key === 'ArrowLeft' || e.key === 'ArrowUp';
+    const next = e.key === 'ArrowRight' || e.key === 'ArrowDown';
+    if (!prev && !next) return;
     e.preventDefault();
     const curHour = Number($('#bkHour')?.value) || 0;
-    const next = Math.min(23, Math.max(0, curHour + (e.key === 'ArrowDown' ? 1 : -1)));
-    setHourWheel(next, true);
+    const target = Math.min(23, Math.max(0, curHour + (next ? 1 : -1)));
+    setHourWheel(target, true);
   });
 }
 
