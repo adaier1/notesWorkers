@@ -2295,61 +2295,50 @@ input, select, textarea { font-family: inherit; }
 .dir-pick-btn svg { width: 17px; height: 17px; }
 .dir-pick-btn:hover { color: #16191f; background: var(--soft); }
 
-/* 分段胶囊：复用首页排序 Tab 的白底胶囊，选中项带图标 */
-.seg-tabs { width: fit-content; max-width: 100%; flex-wrap: wrap; }
+/* 分段胶囊：复用首页排序 Tab 的白底胶囊，选中项带图标；在设置行内靠右对齐 */
+.seg-tabs { width: fit-content; max-width: 100%; flex-wrap: wrap; margin-left: auto; }
 .seg-tabs .sort-btn { display: inline-flex; align-items: center; gap: 5px; }
 .seg-tabs .seg-ico { display: none; width: 13px; height: 13px; place-items: center; }
 .seg-tabs .seg-ico svg { width: 13px; height: 13px; display: block; }
 .seg-tabs .sort-btn.is-active .seg-ico { display: inline-grid; }
 .seg-tabs.seg-compact .sort-btn { padding: 6px 8px; font-size: calc(11px * var(--fs)); }
 
-/* 备份时间：时、分两列横向排列的竖向滚轮（每列数字上下滑动选择） */
+/* 备份时间：时、分两列横向排列，每列只显示一行（其余行藏起来），仍可上下滑动切换 */
 .time-wheel {
   position: relative;
-  width: 196px;
-  height: 126px;
+  width: 172px;
+  height: 48px;
+  margin-left: auto;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 2px;
   border: 1px solid #eceef3;
-  border-radius: 14px;
+  border-radius: 12px;
   background: #fff;
   overflow: hidden;
   box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
   user-select: none;
 }
 .time-wheel:focus-visible { outline: none; border-color: #c3c9d6; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.07); }
-.time-wheel::before,
-.time-wheel::after {
-  content: '';
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 42px;
-  z-index: 3;
-  pointer-events: none;
-}
-.time-wheel::before { top: 0; background: linear-gradient(#fff 12%, rgba(255, 255, 255, 0)); }
-.time-wheel::after { bottom: 0; background: linear-gradient(rgba(255, 255, 255, 0), #fff 88%); }
 .time-band {
   position: absolute;
-  top: 42px;
-  left: 6px;
-  right: 6px;
-  height: 42px;
+  top: 3px;
+  bottom: 3px;
+  left: 4px;
+  right: 4px;
   z-index: 1;
-  border-radius: 10px;
+  border-radius: 9px;
   background: #f2f4f8;
   pointer-events: none;
 }
-.time-col { position: relative; z-index: 2; width: 72px; height: 100%; }
+.time-col { position: relative; z-index: 2; width: 64px; height: 100%; }
 .time-col-scroll {
   height: 100%;
   overflow-y: auto;
   scroll-snap-type: y mandatory;
   overscroll-behavior: contain;
-  padding: 42px 0;
+  padding: 2px 0;
   scrollbar-width: none;
 }
 .time-col-scroll::-webkit-scrollbar { display: none; }
@@ -2360,7 +2349,7 @@ input, select, textarea { font-family: inherit; }
   display: grid;
   place-items: center;
   color: #16191f;
-  font-size: calc(17px * var(--fs));
+  font-size: calc(16px * var(--fs));
   font-weight: 700;
   line-height: 1;
   pointer-events: none;
