@@ -637,7 +637,7 @@ input, select, textarea { font-family: inherit; }
   flex: 0 0 calc(54px * var(--fs));
   height: calc(54px * var(--fs));
   display: grid;
-  grid-template-columns: minmax(0, 1fr) minmax(0, 520px) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) minmax(0, 600px) minmax(0, 1fr);
   align-items: center;
   gap: 16px;
   padding: 0;
@@ -683,7 +683,67 @@ input, select, textarea { font-family: inherit; }
   text-overflow: ellipsis;
 }
 
-/* 药丸形搜索框：浅底大胶囊 + 左图标 + 输入 + ⌘K 提示 + 分隔线 + 灰色胶囊按钮 */
+/* 药丸形搜索框 + 旁边的「标签」筛选按钮 */
+.search-area {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-width: 0;
+  justify-self: center;
+}
+.search-area .search {
+  flex: 1 1 auto;
+  min-width: 0;
+  width: auto;
+  justify-self: auto;
+}
+
+.tag-filter-btn {
+  flex: 0 0 auto;
+  height: calc(46px * var(--fs));
+  padding: 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid #eceef3;
+  border-radius: 999px;
+  background: var(--surface);
+  color: #3a414f;
+  font-family: inherit;
+  font-size: calc(12px * var(--fs));
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.05);
+  transition: background 0.14s, border-color 0.14s, color 0.14s, box-shadow 0.14s;
+}
+.tag-filter-btn svg { width: 15px; height: 15px; flex: 0 0 15px; }
+.tag-filter-btn:hover { border-color: #d7dce6; color: #16191f; background: #fff; }
+.tag-filter-btn.is-active {
+  background: #1a1d22;
+  border-color: #1a1d22;
+  color: #fff;
+  box-shadow: 0 4px 12px rgba(16, 24, 40, 0.16);
+}
+.tag-filter-btn.is-active:hover { background: #2c3342; border-color: #2c3342; color: #fff; }
+.tag-filter-count {
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  display: inline-grid;
+  place-items: center;
+  background: #3d63f5;
+  color: #fff;
+  font-size: calc(10px * var(--fs));
+  font-weight: 600;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.tag-filter-btn.is-active .tag-filter-count { background: #5b7cff; }
+
+/* 药丸形搜索框：浅底大胶囊 + 左图标 + 输入 + ⌘K 提示 + 分隔线 + 深色胶囊按钮 */
 .search {
   justify-self: center;
   display: flex;
@@ -2589,6 +2649,81 @@ input, select, textarea { font-family: inherit; }
   .tag-pick-item .tp-count { display: none; }
   .tag-pick-item .tp-del { opacity: 1; pointer-events: auto; }
 }
+/* ---------- 顶栏「标签」多选筛选弹窗：紧凑卡片，选中态按标签色相加深 ---------- */
+.modal-card.filter-tag-card { width: min(560px, 100%); max-height: min(78vh, 640px); }
+.modal-card.filter-tag-card .modal-body.filter-tag-body {
+  padding: 0;
+  display: flex;
+  overflow: hidden;
+  min-height: 0;
+}
+.filter-tag-card .tag-panel { padding: 14px 20px 16px; gap: 10px; }
+.filter-tag-card .tag-search { width: 100%; height: 36px; border-radius: 10px; }
+.filter-tag-list {
+  flex: 1;
+  min-height: 110px;
+  max-height: 330px;
+  overflow-y: auto;
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 8px;
+  padding: 4px 2px;
+}
+.filter-tag-item {
+  --hue: 220;
+  max-width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid hsl(var(--hue) 56% 88%);
+  border-radius: 999px;
+  background: hsl(var(--hue) 72% 96%);
+  color: hsl(var(--hue) 38% 38%);
+  font-family: inherit;
+  font-size: calc(11.5px * var(--fs));
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s, color 0.12s, box-shadow 0.12s;
+}
+.filter-tag-item:hover { border-color: hsl(var(--hue) 52% 80%); background: hsl(var(--hue) 72% 94%); }
+.filter-tag-item .ft-dot {
+  width: 6px;
+  height: 6px;
+  flex: 0 0 6px;
+  border-radius: 50%;
+  background: hsl(var(--hue) 60% 52%);
+}
+.filter-tag-item .ft-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-tag-item .ft-count {
+  font-size: calc(10px * var(--fs));
+  opacity: 0.66;
+  font-variant-numeric: tabular-nums;
+}
+.filter-tag-item .ft-check { display: none; font-size: calc(10px * var(--fs)); line-height: 1; }
+.filter-tag-item.is-on {
+  background: hsl(var(--hue) 55% 44%);
+  border-color: hsl(var(--hue) 55% 44%);
+  color: #fff;
+  box-shadow: 0 2px 9px hsl(var(--hue) 55% 44% / 0.3);
+}
+.filter-tag-item.is-on:hover { background: hsl(var(--hue) 56% 40%); border-color: hsl(var(--hue) 56% 40%); }
+.filter-tag-item.is-on .ft-dot { background: #fff; }
+.filter-tag-item.is-on .ft-count { opacity: 0.85; color: #fff; }
+.filter-tag-item.is-on .ft-check { display: inline; }
+.filter-tag-empty {
+  flex: 1 0 100%;
+  padding: 26px 10px;
+  text-align: center;
+  font-size: calc(11.5px * var(--fs));
+  color: var(--muted-2);
+  line-height: 1.6;
+}
+.filter-tag-actions { display: flex; align-items: center; gap: 8px; }
+.filter-tag-actions .btn-ghost:disabled { opacity: 0.45; cursor: default; }
+
 .link-split { flex: 1; min-height: 0; min-width: 0; display: flex; }
 .link-folders {
   flex: 0 0 216px;
@@ -2819,7 +2954,7 @@ body.modal-open .content { overflow: hidden; }
 
 @media (max-width: 1240px) {
   .grid.view-triple { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .topbar { grid-template-columns: minmax(0, 1fr) minmax(0, 400px) minmax(0, 1fr); }
+  .topbar { grid-template-columns: minmax(0, 1fr) minmax(0, 470px) minmax(0, 1fr); }
 }
 
 @media (max-width: 900px) {
@@ -2854,7 +2989,9 @@ body.modal-open .content { overflow: hidden; }
     padding: 4px 0;
     gap: 10px;
   }
-  .search { order: 3; width: 100%; }
+  .search-area { order: 3; width: 100%; }
+  .search-area .search { flex: 1 1 auto; width: auto; }
+  .tag-filter-btn { height: 42px; padding: 0 12px; }
   .crumbs { flex: 1 1 auto; }
   .search kbd { display: none; }
   .content { padding: 16px 14px 0; }

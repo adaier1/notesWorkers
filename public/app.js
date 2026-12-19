@@ -86,6 +86,7 @@ const state = {
   view: localStorage.getItem('notes.view') || 'grid',
   sort: 'updated',
   nav: { type: 'all', id: null },
+  tagFilter: [], // 顶栏「标签」多选筛选的标签 id；空数组 = 不筛选
   q: '',
   editNav: false,
   route: 'list',   // list | detail | edit
@@ -226,6 +227,11 @@ async function loadData({ silent = false } = {}) {
   state.groups = data.groups || [];
   state.categories = data.categories || [];
   state.tags = data.tags || [];
+  /* 已选的筛选标签被删掉时自动剔除，避免筛选一直为空 */
+  if (state.tagFilter.length) {
+    const alive = new Set(state.tags.map((t) => t.id));
+    state.tagFilter = state.tagFilter.filter((id) => alive.has(id));
+  }
   state.relationTypes = data.relation_types || DEFAULT_REL_TYPES;
   state.notes = (data.notes || []).map((n) => ({ ...n, tags: n.tags || [] }));
   invalidateLinkIndex();
@@ -270,6 +276,7 @@ function renderAll() {
   renderNav();
   renderSorts();
   renderViews();
+  renderTagFilterBtn();
   renderRoute();
 }
 
@@ -722,6 +729,12 @@ function visibleNotes() {
   if (nav.type === 'tag') list = list.filter((n) => (n.tags || []).includes(nav.id));
   if (nav.type === 'pinned') list = list.filter((n) => n.pinned);
 
+  /* 顶栏多标签筛选：命中任一已选标签即可（和 /api/search 的 tag 多值语义一致） */
+  if (state.tagFilter.length) {
+    const wanted = new Set(state.tagFilter);
+    list = list.filter((n) => (n.tags || []).some((id) => wanted.has(id)));
+  }
+
   /* 关键词不再在前端过滤：列表里已经没有正文了，统一交给 /api/search */
 
   /* 时间排序：解析成时间戳再比，避免格式差异导致顺序错乱；
@@ -853,6 +866,7 @@ async function runSearch({ reset = true, append = false } = {}) {
   if (q) params.set('q', q);
   if (state.nav.type === 'cat') params.set('category', state.nav.id);
   if (state.nav.type === 'tag') params.set('tag', state.nav.id);
+  if (state.tagFilter.length) params.set('tag', state.tagFilter.join(','));
   if (s.filterKind) params.set('type', s.filterKind);
   if (s.filterLinks) params.set('has_links', '1');
   if (append && s.cursor) params.set('cursor', s.cursor);
@@ -1538,6 +1552,114 @@ function renderTagPicker() {
     .join('');
   box.innerHTML =
     chips + '<button class="tag-chip add" data-tag-open title="添加标签" aria-label="添加标签">＋</button>';
+}
+
+/* --------------------- 顶栏「标签」：多选标签筛选弹窗 --------------------- */
+let filterTagDraft = []; // 弹窗里的暂存选择，点「确认」才生效
+let filterTagQuery = '';
+
+function renderTagFilterBtn() {
+  const btn = $('#tagFilterBtn');
+  if (!btn) return;
+  const n = (state.tagFilter || []).length;
+  btn.classList.toggle('is-active', n > 0);
+  btn.setAttribute('aria-pressed', n > 0 ? 'true' : 'false');
+  btn.title = n ? `已按 ${n} 个标签筛选，点击修改` : '按标签筛选';
+  const count = $('#tagFilterCount');
+  if (count) {
+    count.textContent = n ? String(n) : '';
+    count.hidden = !n;
+  }
+}
+
+function openTagFilterModal() {
+  filterTagDraft = [...(state.tagFilter || [])];
+  filterTagQuery = '';
+  const m = $('#tagFilterModal');
+  if (!m) return;
+  m.hidden = false;
+  document.body.classList.add('modal-open');
+  const input = $('#filterTagSearch');
+  if (input) input.value = '';
+  renderTagFilterModal();
+  setTimeout(() => input?.focus(), 60);
+}
+
+function closeTagFilterModal() {
+  const m = $('#tagFilterModal');
+  if (m) m.hidden = true;
+  filterTagDraft = [];
+  filterTagQuery = '';
+  const stillOpen = [...document.querySelectorAll('.modal')].some((el) => !el.hidden);
+  if (!stillOpen) document.body.classList.remove('modal-open');
+}
+
+function renderTagFilterModal() {
+  const list = $('#filterTagList');
+  if (!list) return;
+  const q = filterTagQuery.trim();
+  const ql = q.toLowerCase();
+  const chosen = filterTagDraft;
+  const countOf = (id) => state.notes.filter((n) => (n.tags || []).includes(id)).length;
+  const items = state.tags
+    .filter((t) => !ql || String(t.name).toLowerCase().includes(ql))
+    .map((t) => ({ t, c: countOf(t.id) }))
+    .sort((a, b) => b.c - a.c || String(a.t.name).localeCompare(String(b.t.name), 'zh'));
+
+  list.innerHTML = items.length
+    ? items
+        .map(({ t, c }) => {
+          const on = chosen.includes(t.id);
+          return `<button type="button" class="filter-tag-item${on ? ' is-on' : ''}" style="--hue:${
+            Number(t.hue) || 220
+          }" data-filter-tag="${esc(t.id)}" role="option" aria-selected="${on ? 'true' : 'false'}" title="#${esc(
+            t.name,
+          )} · ${c} 篇笔记">
+            <span class="ft-dot" aria-hidden="true"></span>
+            <span class="ft-name">#${esc(t.name)}</span>
+            <span class="ft-count">${c}</span>
+            <span class="ft-check" aria-hidden="true">✓</span>
+          </button>`;
+        })
+        .join('')
+    : `<div class="filter-tag-empty">${
+        q ? `没有匹配「${esc(q)}」的标签` : '还没有标签，可以先在笔记里或侧栏添加标签'
+      }</div>`;
+
+  const hint = $('#tagFilterHint');
+  if (hint) {
+    hint.textContent = chosen.length
+      ? `已选 ${chosen.length} 个标签 · 显示带有其中任一标签的笔记`
+      : '未选择标签（确认后显示全部笔记）';
+  }
+  const clear = $('#tagFilterClear');
+  if (clear) clear.disabled = !chosen.length;
+  const apply = $('#tagFilterApply');
+  if (apply) apply.textContent = chosen.length ? `确认（${chosen.length}）` : '确认';
+}
+
+function toggleFilterTag(id) {
+  if (!state.tags.some((t) => t.id === id)) return;
+  const i = filterTagDraft.indexOf(id);
+  if (i >= 0) filterTagDraft.splice(i, 1);
+  else filterTagDraft.push(id);
+  renderTagFilterModal();
+}
+
+function applyTagFilter() {
+  const alive = new Set(state.tags.map((t) => t.id));
+  const ids = filterTagDraft.filter((id) => alive.has(id));
+  state.tagFilter = ids;
+  state.nav = { type: 'all', id: null };
+  state.route = 'list';
+  state.currentId = null;
+  state.draft = null;
+  closeTagFilterModal();
+  renderNav();
+  renderRoute();
+  renderTagFilterBtn();
+  if (isSearchActive()) runSearch({ reset: true });
+  toast(ids.length ? `已按 ${ids.length} 个标签筛选` : '已取消标签筛选');
 }
 
 /* 标签弹窗：编辑页改草稿、详情页右栏直接改笔记，两处共用；尺寸与「关联笔记」弹窗一致 */
@@ -3304,6 +3426,11 @@ function bindEvents() {
     const navBtn = e.target.closest('[data-nav]');
     if (!navBtn) return;
     if (!(await leaveEditOk())) return;
+    /* 点侧栏导航时清掉顶栏的多标签筛选，避免两套筛选叠在一起 */
+    if (state.tagFilter.length) {
+      state.tagFilter = [];
+      renderTagFilterBtn();
+    }
     const type = navBtn.dataset.nav;
     const id = navBtn.dataset.id || null;
     if (type === 'tag' && state.nav.type === 'tag' && state.nav.id === id) {
@@ -3488,6 +3615,8 @@ function bindEvents() {
         $('#search').value = '';
         state.search.filterKind = '';
         state.search.filterLinks = false;
+        state.tagFilter = [];
+        renderTagFilterBtn();
         runSearch({ reset: true });
       }
     });
@@ -3587,6 +3716,42 @@ function bindEvents() {
       if (exact) toggleTagInModal(exact.id);
       else createTagInModal(q);
     });
+  }
+
+  // 顶栏「标签」多选筛选
+  $('#tagFilterBtn')?.addEventListener('click', async () => {
+    if (!(await leaveEditOk())) return;
+    openTagFilterModal();
+  });
+  const tagFilterModalEl = $('#tagFilterModal');
+  if (tagFilterModalEl) {
+    tagFilterModalEl.addEventListener('click', (e) => {
+      if (e.target.closest('[data-tag-filter-close]')) {
+        closeTagFilterModal();
+        return;
+      }
+      const item = e.target.closest('[data-filter-tag]');
+      if (item) toggleFilterTag(item.dataset.filterTag);
+    });
+    $('#filterTagSearch')?.addEventListener('input', (e) => {
+      filterTagQuery = e.target.value;
+      renderTagFilterModal();
+    });
+    $('#filterTagSearch')?.addEventListener('keydown', (e) => {
+      if (e.key !== 'Enter') return;
+      e.preventDefault();
+      const q = filterTagQuery.trim().toLowerCase();
+      if (!q) return;
+      const exact = state.tags.find((t) => String(t.name).trim().toLowerCase() === q);
+      const hits = state.tags.filter((t) => String(t.name).toLowerCase().includes(q));
+      const target = exact || (hits.length === 1 ? hits[0] : null);
+      if (target) toggleFilterTag(target.id);
+    });
+    $('#tagFilterClear')?.addEventListener('click', () => {
+      filterTagDraft = [];
+      renderTagFilterModal();
+    });
+    $('#tagFilterApply')?.addEventListener('click', applyTagFilter);
   }
 
   // 分类弹窗（与标签弹窗同一套交互）
@@ -3829,6 +3994,10 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
+      if ($('#tagFilterModal') && !$('#tagFilterModal').hidden) {
+        closeTagFilterModal();
+        return;
+      }
       if (!$('#tagModal').hidden) {
         closeTagModal();
         return;
