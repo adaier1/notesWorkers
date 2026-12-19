@@ -424,6 +424,31 @@ export function normalizeWebdavUrl(raw) {
   }
 }
 
+/* 非标准端口的 HTTP 403 多半是 Cloudflare Worker 出站限制（只允许 80/443），给明确提示 */
+function nonStandardPort(url) {
+  try {
+    const u = new URL(url);
+    const port = u.port || (u.protocol === 'https:' ? '443' : '80');
+    return port === '80' || port === '443' ? '' : port;
+  } catch {
+    return '';
+  }
+}
+
+function webdavStatusHint(status, url) {
+  if (status === 401) return '：账号或密码不对';
+  if (status === 403) {
+    const port = nonStandardPort(url);
+    if (port) {
+      return `：Cloudflare Worker 无法访问非标准端口 ${port}（出站只允许 80/443），请用反向代理或 Cloudflare Tunnel 把 WebDAV 暴露成 https://域名/dav/ 后再试`;
+    }
+    return '：没有权限访问这个目录（检查账号权限，或服务端/WAF 是否拦截了 Cloudflare 请求）';
+  }
+  if (status === 404) return '：目录不存在';
+  if (status === 405) return '：这个地址不支持 WebDAV 列目录';
+  return '';
+}
+
 function authHeader(cfg) {
   const raw = `${cfg.user || ''}:${cfg.pass || ''}`;
   const bytes = new TextEncoder().encode(raw);
@@ -550,7 +575,7 @@ async function probeWebdav(cfg) {
     if (!res.ok) {
       return {
         error: 'webdav_failed',
-        message: `上传失败（HTTP ${res.status}）${res.status === 401 ? '：账号或密码不对' : ''}`,
+        message: `上传失败（HTTP ${res.status}）${webdavStatusHint(res.status, cfg.url)}`,
         status: res.status,
       };
     }
@@ -621,17 +646,11 @@ export async function listWebdavDirectories(env, body = {}) {
     return { error: 'webdav_error', message: hint };
   }
   if (!res.ok) {
-    const extra =
-      res.status === 401
-        ? '：账号或密码不对'
-        : res.status === 403
-          ? '：没有权限访问这个目录'
-          : res.status === 404
-            ? '：目录不存在'
-            : res.status === 405
-              ? '：这个地址不支持 WebDAV 列目录'
-              : '';
-    return { error: 'webdav_failed', status: res.status, message: `读取目录失败（HTTP ${res.status}）${extra}` };
+    return {
+      error: 'webdav_failed',
+      status: res.status,
+      message: `读取目录失败（HTTP ${res.status}）${webdavStatusHint(res.status, url)}`,
+    };
   }
 
   const xml = await res.text();
@@ -689,7 +708,7 @@ export async function runBackupNow(env) {
     const noList = pruned.supported ? '' : '，网盘不支持列出目录，未清理旧备份';
     const msg = ok
       ? `已上传（${(text.length / 1024).toFixed(0)} KB，用时 ${((Date.now() - started) / 1000).toFixed(1)}s）${kept}${noList}`
-      : `上传失败：HTTP ${res.status}`;
+      : `上传失败：HTTP ${res.status}${webdavStatusHint(res.status, cfg.url)}`;
     await setSetting(env, SETTING_KEYS.lastAt, nowISO());
     await setSetting(env, SETTING_KEYS.lastStatus, ok ? 'ok' : 'error');
     await setSetting(env, SETTING_KEYS.lastMsg, msg);
