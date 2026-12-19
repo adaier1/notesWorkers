@@ -413,6 +413,14 @@ async function handleApi(request, env, url) {
     if (method === 'POST' && !id) return updateSettings(request, env, session, url);
     if (method === 'POST' && id === 'mcp-key') return rotateMcpKey(env, url);
   }
+  /* 多 MCP 密钥：每条对应一台接入设备 */
+  if (resource === 'mcp-keys') {
+    if (method === 'GET' && !id) return listMcpKeys(env, url);
+    if (method === 'POST' && !id) return createMcpKey(request, env, url);
+    if (method === 'POST' && id && action === 'rotate') return rotateMcpKeyById(env, url, id);
+    if (method === 'DELETE' && id) return deleteMcpKey(env, url, id);
+    return json({ error: 'not_found' }, 404);
+  }
   if (resource === 'bootstrap' && method === 'GET') return handleBootstrap(env, url);
 
   /* ------------------------------- 备份 / 恢复 ------------------------------ */
@@ -1233,34 +1241,161 @@ async function setSetting(env, key, value) {
     .run();
 }
 
-async function ensureMcpKey(env) {
-  let key = await getSetting(env, 'mcp_key');
-  if (!key) {
-    key = b64url(crypto.getRandomValues(new Uint8Array(24)));
-    await setSetting(env, 'mcp_key', key);
-  }
-  return key;
+const MCP_KEY_MAX = 50;
+const MCP_KEY_FIELDS = 'id, name, key, created_at, last_used_at, last_used_ip';
+
+function newMcpKey() {
+  return b64url(crypto.getRandomValues(new Uint8Array(24)));
 }
 
 function mcpUrlOf(url, key) {
   return `${url.origin}/mcp?key=${key}`;
 }
 
-async function getSettings(env, session, url) {
-  const auth = await ensureAuth(env);
-  const key = await ensureMcpKey(env);
+function publicMcpKey(row, url) {
+  return {
+    id: row.id,
+    name: row.name,
+    key: row.key,
+    mcp_url: mcpUrlOf(url, row.key),
+    created_at: row.created_at,
+    last_used_at: row.last_used_at || null,
+    last_used_ip: row.last_used_ip || null,
+  };
+}
+
+/* 首次升级 / 首次打开：播种一条默认密钥。用户主动删光后（mcp_keys_seeded=1）不再自动补 */
+async function ensureMcpKeys(env) {
+  try {
+    const seeded = await getSetting(env, 'mcp_keys_seeded');
+    const any = await env.DB.prepare('SELECT id FROM mcp_keys LIMIT 1').first();
+    if (any) {
+      if (seeded !== '1') {
+        await setSetting(env, 'mcp_keys_seeded', '1');
+        await env.DB.prepare("DELETE FROM app_settings WHERE key = 'mcp_key'").run();
+      }
+      return;
+    }
+    if (seeded === '1') return;
+    const legacy = await getSetting(env, 'mcp_key');
+    const key = legacy || newMcpKey();
+    await env.DB.prepare(
+      "INSERT OR IGNORE INTO mcp_keys (id, name, key, created_at) VALUES ('mk_default', '默认设备', ?, ?)",
+    ).bind(key, nowISO()).run();
+    await setSetting(env, 'mcp_keys_seeded', '1');
+    if (legacy) await env.DB.prepare("DELETE FROM app_settings WHERE key = 'mcp_key'").run();
+  } catch (e) {
+    console.error('[mcp_keys]', e && e.message);
+  }
+}
+
+async function listMcpKeyRows(env) {
+  await ensureMcpKeys(env);
+  const { results } = await env.DB.prepare(
+    `SELECT ${MCP_KEY_FIELDS} FROM mcp_keys ORDER BY created_at DESC, rowid DESC`,
+  ).all();
+  return results || [];
+}
+
+async function listMcpKeys(env, url) {
+  const rows = await listMcpKeyRows(env);
+  return json({ keys: rows.map((r) => publicMcpKey(r, url)) });
+}
+
+async function createMcpKey(request, env, url) {
+  await ensureMcpKeys(env);
+  const body = await request.json().catch(() => ({}));
+  let name = String((body && body.name) || '').replace(/\s+/g, ' ').trim();
+  const chars = Array.from(name);
+  if (chars.length > 40) name = chars.slice(0, 40).join('');
+
+  const { results } = await env.DB.prepare('SELECT id, name FROM mcp_keys').all();
+  const rows = results || [];
+  if (rows.length >= MCP_KEY_MAX) {
+    return json({ error: 'too_many', message: `最多创建 ${MCP_KEY_MAX} 条密钥` }, 400);
+  }
+  if (name) {
+    if (rows.some((r) => String(r.name).toLowerCase() === name.toLowerCase())) {
+      return json({ error: 'duplicate_name', message: `已有同名密钥「${name}」，换个设备名称再试` }, 400);
+    }
+  } else {
+    let n = 1;
+    while (rows.some((r) => String(r.name).toLowerCase() === `设备 ${n}`.toLowerCase())) n += 1;
+    name = `设备 ${n}`;
+  }
+
+  const row = {
+    id: crypto.randomUUID(),
+    name,
+    key: newMcpKey(),
+    created_at: nowISO(),
+    last_used_at: null,
+    last_used_ip: null,
+  };
+  await env.DB.prepare('INSERT INTO mcp_keys (id, name, key, created_at) VALUES (?, ?, ?, ?)')
+    .bind(row.id, row.name, row.key, row.created_at)
+    .run();
+  return json({ ok: true, mcp_key: publicMcpKey(row, url) }, 201);
+}
+
+async function deleteMcpKey(env, url, id) {
+  const res = await env.DB.prepare('DELETE FROM mcp_keys WHERE id = ?').bind(id).run();
+  if (!res.meta || !Number(res.meta.changes)) {
+    return json({ error: 'not_found', message: '密钥不存在或已删除' }, 404);
+  }
+  return json({ ok: true });
+}
+
+async function rotateMcpKeyById(env, url, id) {
+  const row = await env.DB.prepare('SELECT id, name, created_at FROM mcp_keys WHERE id = ?')
+    .bind(id)
+    .first();
+  if (!row) return json({ error: 'not_found', message: '密钥不存在或已删除' }, 404);
+  const key = newMcpKey();
+  await env.DB.prepare(
+    'UPDATE mcp_keys SET key = ?, last_used_at = NULL, last_used_ip = NULL WHERE id = ?',
+  )
+    .bind(key, id)
+    .run();
   return json({
-    username: auth.username,
-    default_password: await verifyPassword(DEFAULT_PASSWORD, auth),
-    mcp_url: mcpUrlOf(url, key),
-    mcp_key: key,
+    ok: true,
+    mcp_key: publicMcpKey({ ...row, key, last_used_at: null, last_used_ip: null }, url),
   });
 }
 
+/* 兼容旧接口：重置最新的一条密钥（没有则新建一条），返回单密钥形状 */
 async function rotateMcpKey(env, url) {
-  const key = b64url(crypto.getRandomValues(new Uint8Array(24)));
-  await setSetting(env, 'mcp_key', key);
+  await ensureMcpKeys(env);
+  const key = newMcpKey();
+  const row = await env.DB.prepare(
+    'SELECT id FROM mcp_keys ORDER BY created_at DESC, rowid DESC LIMIT 1',
+  ).first();
+  if (row) {
+    await env.DB.prepare(
+      'UPDATE mcp_keys SET key = ?, last_used_at = NULL, last_used_ip = NULL WHERE id = ?',
+    )
+      .bind(key, row.id)
+      .run();
+  } else {
+    await env.DB.prepare('INSERT INTO mcp_keys (id, name, key, created_at) VALUES (?, ?, ?, ?)')
+      .bind(crypto.randomUUID(), '默认设备', key, nowISO())
+      .run();
+  }
   return json({ ok: true, mcp_url: mcpUrlOf(url, key), mcp_key: key });
+}
+
+async function getSettings(env, session, url) {
+  const auth = await ensureAuth(env);
+  const rows = await listMcpKeyRows(env);
+  const primary = rows[0] || null;
+  return json({
+    username: auth.username,
+    default_password: await verifyPassword(DEFAULT_PASSWORD, auth),
+    /* 旧字段：取最新一条，保持旧客户端可用；新前端用 mcp_keys */
+    mcp_url: primary ? mcpUrlOf(url, primary.key) : '',
+    mcp_key: primary ? primary.key : '',
+    mcp_keys: rows.map((r) => publicMcpKey(r, url)),
+  });
 }
 
 /* --------------------------------- MCP ----------------------------------- */
@@ -1584,6 +1719,36 @@ function rpcError(id, code, message) {
   return { jsonrpc: '2.0', id, error: { code, message } };
 }
 
+/* 逐条常量时间比对多密钥；表不存在时回退到旧版单密钥 */
+async function matchMcpKey(env, key) {
+  try {
+    const { results } = await env.DB.prepare('SELECT id, name, key FROM mcp_keys').all();
+    for (const row of results || []) {
+      if (timingEqual(key, String(row.key))) return row;
+    }
+  } catch (e) {
+    console.error('[mcp_keys]', e && e.message);
+  }
+  const legacy = await getSetting(env, 'mcp_key').catch(() => null);
+  if (legacy && timingEqual(key, String(legacy))) return { id: null, name: '', key: legacy };
+  return null;
+}
+
+async function touchMcpKey(env, row, request) {
+  if (!row || !row.id) return;
+  try {
+    const ip = (request.headers.get('cf-connecting-ip') || '').trim().slice(0, 64);
+    const stale = new Date(Date.now() - 60 * 1000).toISOString();
+    await env.DB.prepare(
+      'UPDATE mcp_keys SET last_used_at = ?, last_used_ip = ? WHERE id = ? AND (last_used_at IS NULL OR last_used_at < ?)',
+    )
+      .bind(nowISO(), ip, row.id, stale)
+      .run();
+  } catch (e) {
+    console.error('[mcp_keys] touch', e && e.message);
+  }
+}
+
 async function handleMcp(request, env, url) {
   const cors = {
     'access-control-allow-origin': '*',
@@ -1595,10 +1760,11 @@ async function handleMcp(request, env, url) {
 
   const bearer = (request.headers.get('authorization') || '').replace(/^Bearer\s+/i, '');
   const key = url.searchParams.get('key') || bearer;
-  const expected = await getSetting(env, 'mcp_key');
-  if (!expected || !key || !timingEqual(String(key), String(expected))) {
-    return jsonRpcRaw(rpcError(null, -32001, '未授权：key 不正确或已重置'), 401, cors);
+  const matched = key ? await matchMcpKey(env, String(key)) : null;
+  if (!matched) {
+    return jsonRpcRaw(rpcError(null, -32001, '未授权：key 不正确或已被删除'), 401, cors);
   }
+  await touchMcpKey(env, matched, request);
 
   if (request.method === 'DELETE') return new Response(null, { status: 204, headers: cors });
   if (request.method !== 'POST') {

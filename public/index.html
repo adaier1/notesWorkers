@@ -201,25 +201,21 @@
             <section class="settings-section">
               <div class="section-head">
                 <h2>MCP 服务</h2>
-                <p>把这个地址填进支持 MCP 的客户端（Cherry Studio、Claude、Cursor 等），agent 就能把整理好的内容直接写成笔记。</p>
+                <p>每台接入 MCP 的客户端或设备用一条独立密钥（Cherry Studio、Claude、Cursor 等）。把地址填进对应客户端，agent 就能把整理好的内容直接写成笔记；重置或删除一条只影响那台设备，其他设备照常使用。</p>
               </div>
 
-              <div class="row row-stack">
-                <div class="row-label">服务地址<span>URL 参数认证，已包含访问密钥</span></div>
-                <div class="copy-field">
-                  <input id="mcpUrl" readonly value="加载中…" />
-                  <button class="btn-dark sm" id="copyMcp">复制</button>
-                </div>
+              <div class="mcp-create">
+                <input id="mcpNewName" type="text" maxlength="40" placeholder="设备名称（可选，如：笔记本 · Cursor）" autocomplete="off" />
+                <button class="btn-dark sm" id="mcpCreate">新建密钥</button>
               </div>
 
-              <div class="row">
-                <div class="row-label">可用工具<span>create_note · search_notes · get_note · update_note · list_categories</span></div>
-                <div class="row-control right"><button class="btn-ghost sm" id="rotateMcp">重新生成密钥</button></div>
+              <div class="mcp-key-list" id="mcpKeyList" aria-live="polite">
+                <div class="mcp-empty">加载中…</div>
               </div>
 
               <div class="section-foot">
                 <p class="form-err" id="mcpMsg"></p>
-                <span class="hint-text">示例：帮我把这个 GitHub 仓库整理成笔记</span>
+                <span class="hint-text">可用工具：create_note · search_notes · get_note · update_note · list_categories 等</span>
               </div>
             </section>
             </div>

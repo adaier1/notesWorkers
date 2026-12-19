@@ -87,6 +87,7 @@ const state = {
   editNav: false,
   route: 'list',   // list | detail | edit
   settingsTab: 'basic', // basic | agent | backup
+  mcpKeys: [],     // 设置 → Agent：多 MCP 密钥列表
   currentId: null,
   note: null,      // 详情页用：按需拉回来的完整笔记（含正文与关联）
   draft: null,
@@ -2564,49 +2565,178 @@ async function leaveEditOk() {
   });
 }
 
+function fmtMcpTime(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const p = (v) => String(v).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+function renderMcpKeys() {
+  const box = $('#mcpKeyList');
+  if (!box) return;
+  const keys = state.mcpKeys || [];
+  if (!keys.length) {
+    box.innerHTML = '<div class="mcp-empty">还没有密钥。在上面起个设备名称，点「新建密钥」后把地址填进 MCP 客户端即可。</div>';
+    return;
+  }
+  box.innerHTML = keys
+    .map((k) => {
+      const meta = [`创建于 ${fmtMcpTime(k.created_at) || '—'}`];
+      meta.push(
+        k.last_used_at
+          ? `最近使用 ${fmtMcpTime(k.last_used_at)}${k.last_used_ip ? ` · ${k.last_used_ip}` : ''}`
+          : '尚未使用',
+      );
+      return `<article class="mcp-key" data-mcp-id="${esc(k.id)}">
+        <div class="mcp-key-head">
+          <div class="mcp-key-title">
+            <span class="mcp-key-name">${esc(k.name)}</span>
+            <span class="mcp-key-meta">${esc(meta.join(' · '))}</span>
+          </div>
+          <div class="mcp-key-actions">
+            <button type="button" class="btn-ghost sm" data-mcp-rotate="${esc(k.id)}">重置密钥</button>
+            <button type="button" class="btn-ghost sm danger" data-mcp-del="${esc(k.id)}">删除</button>
+          </div>
+        </div>
+        <div class="copy-field">
+          <input readonly value="${esc(k.mcp_url || '')}" data-mcp-url="${esc(k.id)}" aria-label="${esc(k.name)} 的 MCP 地址" />
+          <button type="button" class="btn-dark sm" data-mcp-copy="${esc(k.id)}">复制</button>
+        </div>
+      </article>`;
+    })
+    .join('');
+}
+
 async function loadMcpInfo() {
   try {
     const info = await api('/settings');
-    $('#mcpUrl').value = info.mcp_url || '';
-    state.mcpUrl = info.mcp_url || '';
+    state.mcpKeys = info.mcp_keys || [];
     $('#pwdWarn').hidden = !info.default_password;
+    renderMcpKeys();
   } catch (e) {
-    if (e.message !== 'unauthorized') $('#mcpMsg').textContent = '获取 MCP 地址失败';
+    if (e.message !== 'unauthorized') {
+      $('#mcpMsg').textContent = '获取 MCP 密钥失败';
+      $('#mcpKeyList').innerHTML = '<div class="mcp-empty">加载失败，请稍后重试。</div>';
+    }
   }
 }
 
-async function copyMcpUrl() {
-  const text = $('#mcpUrl').value;
-  if (!text) return;
-  let ok = false;
+async function copyText(text, inputEl) {
+  if (!text) return false;
   try {
     await navigator.clipboard.writeText(text);
-    ok = true;
+    return true;
   } catch {
-    const el = $('#mcpUrl');
-    el.removeAttribute('readonly');
-    el.select();
-    el.setSelectionRange(0, text.length);
-    try { ok = document.execCommand('copy'); } catch { ok = false; }
-    el.setAttribute('readonly', 'readonly');
+    if (!inputEl) return false;
+    const prev = inputEl.hasAttribute('readonly');
+    inputEl.removeAttribute('readonly');
+    inputEl.select();
+    inputEl.setSelectionRange(0, text.length);
+    let ok = false;
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    if (prev) inputEl.setAttribute('readonly', 'readonly');
+    return ok;
   }
-  toast(ok ? '已复制 MCP 地址' : '复制失败，请手动选择复制');
 }
 
-async function rotateMcpKey() {
+async function copyMcpUrl(id, btn) {
+  const item = (state.mcpKeys || []).find((k) => k.id === id);
+  const input = btn?.closest('.mcp-key')?.querySelector('input');
+  const text = item?.mcp_url || input?.value || '';
+  if (!text) return;
+  const ok = await copyText(text, input);
+  toast(ok ? `已复制「${item ? item.name : 'MCP'}」的地址` : '复制失败，请手动选择复制', !ok);
+  if (ok && btn) {
+    const old = btn.textContent;
+    btn.textContent = '已复制';
+    setTimeout(() => {
+      if (btn.isConnected) btn.textContent = old;
+    }, 1200);
+  }
+}
+
+async function createMcpKey() {
+  const input = $('#mcpNewName');
+  const btn = $('#mcpCreate');
+  const msg = $('#mcpMsg');
+  if (!btn || btn.disabled) return;
+  const name = (input?.value || '').trim();
+  msg.textContent = '';
+  btn.disabled = true;
+  btn.textContent = '创建中…';
+  try {
+    const res = await api('/mcp-keys', { method: 'POST', body: { name } });
+    const item = res.mcp_key;
+    state.mcpKeys = [item, ...(state.mcpKeys || [])];
+    if (input) input.value = '';
+    renderMcpKeys();
+    toast(`已为「${item.name}」创建密钥`);
+  } catch (e) {
+    if (e.message !== 'unauthorized') {
+      msg.textContent = e.message || '创建失败';
+      toast(e.message || '创建失败', true);
+    }
+  } finally {
+    btn.disabled = false;
+    btn.textContent = '新建密钥';
+  }
+}
+
+async function rotateMcpKey(id) {
+  const item = (state.mcpKeys || []).find((k) => k.id === id);
+  if (!item) return;
   const ok = await askConfirm({
-    title: '重新生成 MCP 地址？',
-    message: '生成后，之前添加过的客户端会立即失效，需要改用新地址重新配置。',
-    okText: '重新生成',
+    title: `重置「${item.name}」的密钥？`,
+    message: '重置后这台设备原来的 MCP 地址会立即失效，需要把新地址重新填进客户端；其他设备不受影响。',
+    okText: '重置密钥',
   });
   if (!ok) return;
   try {
-    const res = await api('/settings/mcp-key', { method: 'POST' });
-    $('#mcpUrl').value = res.mcp_url || '';
-    state.mcpUrl = res.mcp_url || '';
-    toast('已生成新的 MCP 地址');
+    const res = await api(`/mcp-keys/${encodeURIComponent(id)}/rotate`, { method: 'POST' });
+    const updated = res.mcp_key;
+    state.mcpKeys = (state.mcpKeys || []).map((k) => (k.id === id ? updated : k));
+    renderMcpKeys();
+    toast(`已重置「${updated.name}」的密钥`);
   } catch (e) {
-    if (e.message !== 'unauthorized') toast(e.message, true);
+    if (e.message === 'unauthorized') return;
+    if (e.code === 'not_found') {
+      await loadMcpInfo();
+      toast('这条密钥已不存在，已刷新列表', true);
+      return;
+    }
+    toast(e.message || '重置失败', true);
+  }
+}
+
+async function deleteMcpKey(id) {
+  const item = (state.mcpKeys || []).find((k) => k.id === id);
+  if (!item) return;
+  const ok = await askConfirm({
+    title: `删除「${item.name}」的密钥？`,
+    message: '删除后这台设备的 MCP 地址立即失效，需要重新创建密钥并填进客户端；其他设备不受影响。',
+    okText: '删除密钥',
+  });
+  if (!ok) return;
+  try {
+    await api(`/mcp-keys/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    state.mcpKeys = (state.mcpKeys || []).filter((k) => k.id !== id);
+    renderMcpKeys();
+    toast(`已删除「${item.name}」的密钥`);
+  } catch (e) {
+    if (e.message === 'unauthorized') return;
+    if (e.code === 'not_found') {
+      state.mcpKeys = (state.mcpKeys || []).filter((k) => k.id !== id);
+      renderMcpKeys();
+      toast('这条密钥已不存在，已从列表移除');
+      return;
+    }
+    toast(e.message || '删除失败', true);
   }
 }
 
@@ -2914,7 +3044,9 @@ async function openSettings() {
   renderRoute();
   $('#content').scrollTop = 0;
   $('#mcpMsg').textContent = '';
-  $('#mcpUrl').value = '加载中…';
+  $('#mcpNewName').value = '';
+  state.mcpKeys = [];
+  $('#mcpKeyList').innerHTML = '<div class="mcp-empty">加载中…</div>';
   $('#bkMsg').textContent = '';
   loadMcpInfo();
   loadBackupConfig();
@@ -3337,10 +3469,29 @@ function bindEvents() {
   $('#settingsBack').addEventListener('click', closeSettings);
   $('#saveSettings').addEventListener('click', saveSettings);
   $('#settingsLogout').addEventListener('click', () => $('#logoutBtn').click());
-  $('#copyMcp').addEventListener('click', copyMcpUrl);
-  $('#rotateMcp').addEventListener('click', rotateMcpKey);
+  $('#mcpCreate').addEventListener('click', createMcpKey);
+  $('#mcpNewName').addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      createMcpKey();
+    }
+  });
+  $('#mcpKeyList').addEventListener('click', (e) => {
+    const copyBtn = e.target.closest('[data-mcp-copy]');
+    if (copyBtn) {
+      copyMcpUrl(copyBtn.dataset.mcpCopy, copyBtn);
+      return;
+    }
+    const rotBtn = e.target.closest('[data-mcp-rotate]');
+    if (rotBtn) {
+      rotateMcpKey(rotBtn.dataset.mcpRotate);
+      return;
+    }
+    const delBtn = e.target.closest('[data-mcp-del]');
+    if (delBtn) deleteMcpKey(delBtn.dataset.mcpDel);
+  });
   $('#settingsView').addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && e.target.tagName === 'INPUT') {
+    if (e.key === 'Enter' && e.target.tagName === 'INPUT' && e.target.closest('[data-spanel="basic"]')) {
       e.preventDefault();
       saveSettings();
     }

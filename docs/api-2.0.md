@@ -7,7 +7,8 @@
 
 | 旧接口 | 状态 |
 |---|---|
-| `POST /login` `POST /logout` `GET /me` `GET/POST /settings` `POST /settings/mcp-key` | 不变 |
+| `POST /login` `POST /logout` `GET /me` `GET/POST /settings` `POST /settings/mcp-key` | 不变；2.1 起 `GET /settings` 追加 `mcp_keys` 数组（多设备密钥），原 `mcp_url / mcp_key` 仍返回最新一条 |
+| `GET/POST /api/mcp-keys` `POST /api/mcp-keys/:id/rotate` `DELETE /api/mcp-keys/:id` | 2.1 新增：多 MCP 设备密钥的列出 / 创建 / 重置 / 删除 |
 | `GET /bootstrap` | 不变；新增可选 `?lean=1` |
 | `GET /notes` `POST /notes` `GET /notes/:id` `PATCH /notes/:id` `DELETE /notes/:id` | 不变；`GET /notes/:id` 多了 `links` 字段，列表支持 `?lean=1` |
 | `POST/PATCH/DELETE /categories` `/groups` `/tags` `POST /nav/reorder` `POST /nav/reset` | 不变 |

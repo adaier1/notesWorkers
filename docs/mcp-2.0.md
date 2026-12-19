@@ -1,7 +1,8 @@
 # MCP 工具文档 · v2.0
 
-> 端点不变：`POST /mcp?key=<mcp_key>`（也支持 `Authorization: Bearer <key>`）。
+> 端点不变：`POST /mcp?key=<key>`（也支持 `Authorization: Bearer <key>`）。
 > 协议不变：JSON-RPC 2.0，`protocolVersion` 沿用 `2025-06-18`，Streamable HTTP（非 SSE）。
+> 密钥自 2.1 起支持多条（每条对应一台设备），旧单密钥地址自动迁移，无需改动。
 > 原有 5 个工具的名称、参数、返回文本**一个字段都没改**，新工具只是追加。
 
 ## 1. 认证与调用
@@ -12,8 +13,9 @@ curl -s "https://<你的域名>/mcp?key=$MCP_KEY" \
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
 ```
 
-- key 存于 D1 `app_settings.mcp_key`，前端「设置 → MCP 服务」里可复制/重置。
-- 未带 key 或 key 不对：HTTP 401 + `JSON-RPC error -32001`。
+- key 存于 D1 `mcp_keys` 表（`id / name / key / created_at / last_used_at / last_used_ip`），每台设备一条，前端「设置 → Agent → MCP 服务」里可新建（带设备名）、复制、单独重置或删除；每次调用会记录最近使用时间。
+- 未带 key、key 不对或对应密钥已被删除：HTTP 401 + `JSON-RPC error -32001`。
+- 兼容：旧版 `app_settings.mcp_key` 由 `0006_mcp_keys.sql` 迁成一条名为「默认设备」的密钥；`GET /api/settings` 仍返回 `mcp_url / mcp_key`（取最新一条）。
 - 工具内部错误返回 `{ isError: true, content: [{type:'text', text:'…'}] }`，不抛协议错误。
 
 ## 2. 工具清单（18）

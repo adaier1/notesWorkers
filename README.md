@@ -37,7 +37,7 @@ notesWorkers/
 │  ├─ prepare-config.js  部署前注入 D1 id、校验配置与密钥
 │  └─ reindex.mjs        迁移后重建搜索索引与关联（幂等、可分页续跑）
 ├─ tests/
-│  ├─ run.mjs            端到端测试（独立本地 D1，73 项）
+│  ├─ run.mjs            端到端测试（独立本地 D1，92 项）
 │  └─ perf.mjs           性能测试（100/1000/5000/10000 篇）
 ├─ docs/                审计报告、API / MCP 文档、测试与性能报告、部署回滚说明
 ├─ .github/workflows/deploy.yml  GitHub Actions：迁移 D1 + 部署 Worker
@@ -52,7 +52,7 @@ notesWorkers/
 - **账号密码登录**：初始账号 `admin` / `admin123`，首次登录自动写入 D1；密码用 PBKDF2-SHA256（2.5 万次迭代 + 随机盐）存储，登录签发 HMAC 签名的 HttpOnly Cookie，30 天会话；同一 IP 连续失败 10 次锁 10 分钟。
 - **设置（整页）**：侧边栏底部「设置」进入独立页面，顶部分成 **基础 / Agent / 备份** 三个分页 ——
   - 基础：页面字号（80% ~ 150% 分段按钮，即时生效并记住选择）、账号与安全（改账号密码需验证当前密码，新密码至少 8 位）、会话（当前账号、30 天有效期、退出登录）。
-  - Agent：MCP 服务地址与密钥（见下方「MCP」）。
+  - Agent：MCP 多密钥管理（每条密钥对应一台设备，可新建 / 复制 / 重置 / 删除，见下方「MCP」）。
   - 备份：全量导出 / 覆盖式导入、WebDAV 自动备份（见下方「备份与恢复」）。
 
   新配置项按 `.settings-section` 往对应分页里加即可。
@@ -72,13 +72,15 @@ notesWorkers/
 
 ## MCP：让 agent 直接写笔记
 
-设置页 →「Agent」分页里有一条带密钥的地址，复制后加到支持 MCP 的客户端即可。
+设置页 →「Agent」分页里可以管理多条密钥，每条对应一台接入设备（如「笔记本 · Cursor」「手机 · Claude」），各自有独立的 MCP 地址：
 
 ```
-https://<你的域名>/mcp?key=<自动生成的密钥>
+https://<你的域名>/mcp?key=<这条密钥自己的 key>
 ```
 
-客户端里选「Streamable HTTP / HTTP」类型，URL 直接粘贴（不要再加 header）。密钥可以随时「重新生成」，旧地址立即失效；也可以不用 query 参数，改成 `Authorization: Bearer <key>`。
+点「新建密钥」并填设备名称（留空自动叫「设备 N」）即可生成；列表里每条都显示地址、创建时间和最近使用时间（哪个设备在用一目了然）。「重置密钥」只让对应设备的旧地址失效，「删除」只吊销那台设备；其他设备的密钥和地址都不受影响。客户端里选「Streamable HTTP / HTTP」类型，URL 直接粘贴（不要再加 header），也可以用 `Authorization: Bearer <key>`。
+
+> 从旧版单密钥升级时，原来的 `mcp_key` 会自动迁成一条名为「默认设备」的密钥，已配置的客户端无需改地址；升级后首次打开设置会看到它。
 
 | 工具 | 作用 |
 | --- | --- |
@@ -274,7 +276,8 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 - `categories`：分类，归属某个分组，带 `icon` 与 `sort`
 - `tags`：标签，带 `hue`（色相，决定小圆点和标签底色）
 - `auth`：单行凭据表（`username / salt / hash / iterations`），由首次登录或设置页写入
-- `app_settings`：键值配置，存 `mcp_key` 与备份相关键（`backup_url / backup_user / backup_pass / backup_dir / backup_freq / backup_hour / backup_weekday / backup_keep_days / backup_tz_offset / backup_last_*`）
+- `app_settings`：键值配置，存备份相关键（`backup_url / backup_user / backup_pass / backup_dir / backup_freq / backup_hour / backup_weekday / backup_keep_days / backup_tz_offset / backup_last_*`）与 MCP 初始化标记 `mcp_keys_seeded`
+- `mcp_keys`（0006）：多 MCP 密钥，每行一条设备接入凭据（`id / name / key / created_at / last_used_at / last_used_ip`），`key` 唯一；MCP 端点按 `key` 匹配到设备并更新最近使用时间
 - `notes`：笔记，`tags` 存 JSON 数组；`excerpt` 和 `word_count` 在写入时由 Worker 生成
 - `note_categories`：笔记 ↔ 分类的关联表（一篇笔记可挂多个分类，`sort` 决定展示顺序）。`notes.category_id` 退化为「主分类」= 第一个勾选的分类，只为兼容旧逻辑保留
 - `note_tags`（2.0）：笔记 ↔ 标签，从 `notes.tags` JSON 回填、写入时双写；按标签筛选与计数走索引，不再全表 LIKE
@@ -283,7 +286,7 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 - `notes_fts`（2.0）：FTS5 独立索引表（`note_id/title/body/tags/cats/body_plain`，unicode61），正文写入前做 CJK 逐字切分；`body_plain` 用来生成摘要片段
 - `relation_types`（2.1）：关联类型（key / label / reverse_label / builtin / sort），内置 6 种先播种，用户可在「关联笔记 → 管理」里自行增删
 
-以上结构定义在 `migrations/0001_init.sql`（初始迁移），多分类在 `migrations/0003_note_categories.sql`，2.0 的搜索与关联在 `migrations/0004_search_and_links.sql`，关联类型表在 `migrations/0005_relation_types.sql`（全部 `IF NOT EXISTS` / `INSERT OR IGNORE`，可重复执行），索引一并建在迁移里。
+以上结构定义在 `migrations/0001_init.sql`（初始迁移），多分类在 `migrations/0003_note_categories.sql`，2.0 的搜索与关联在 `migrations/0004_search_and_links.sql`，关联类型表在 `migrations/0005_relation_types.sql`，多 MCP 密钥表在 `migrations/0006_mcp_keys.sql`（全部 `IF NOT EXISTS` / `INSERT OR IGNORE`，可重复执行），索引一并建在迁移里。
 
 ## 接口一览
 
@@ -292,9 +295,13 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 ```
 POST   /api/login              { username, password }
 GET    /api/me                 { ok, username }
-GET    /api/settings           { username, mcp_url, mcp_key }
+GET    /api/settings           { username, mcp_url, mcp_key, mcp_keys: [{ id, name, key, mcp_url, created_at, last_used_at, last_used_ip }] }
 POST   /api/settings           { username, current_password, new_password? }
-POST   /api/settings/mcp-key   重置 MCP 密钥，返回新的 mcp_url
+POST   /api/settings/mcp-key   兼容旧接口：重置最新一条密钥并返回 { mcp_url, mcp_key }
+GET    /api/mcp-keys           列出全部 MCP 设备密钥
+POST   /api/mcp-keys           { name? } 新建一条设备密钥（空名自动起名，同名拒绝）
+POST   /api/mcp-keys/:id/rotate 重置指定设备的密钥（旧地址失效，其他设备不受影响）
+DELETE /api/mcp-keys/:id       删除指定设备的密钥
 POST   /api/logout
 GET    /api/bootstrap          一次性返回 groups / categories / tags / notes
 GET    /api/notes
@@ -349,7 +356,7 @@ POST   /api/backup/webdav/prune 只清理过期备份
 - 改密码后，其他设备已登录的 Cookie 在过期前（30 天）仍然有效；要立刻全部踢下线，换掉 `SESSION_SECRET` 并重新 `wrangler deploy`。
 - **初始密码是公开的**（`admin123`），部署完必须第一时间改掉；设置页会一直提示，直到你换掉它。
 - 忘记密码时：删掉 `auth` 表那一行（`DELETE FROM auth`），下次登录会用 `admin` / `admin123` 重新初始化。
-- MCP 端点只认 URL 里的密钥，务必走 HTTPS；密钥一旦贴到别处就等于把写笔记的权限给出去了，记得在设置里重新生成。
+- MCP 端点只认 URL 里的密钥（或 `Authorization: Bearer`），务必走 HTTPS；每条密钥对应一台设备，密钥一旦贴到别处就等于把写笔记的权限给出去了，记得在设置里重置或删除那一条（不影响其他设备）。
 - 备份的 WebDAV 密码以明文存在你自己的 D1 的 `app_settings` 里（单用户库，没有额外的加密层）；不放心可以用网盘的「应用专用密码」，随时可吊销。
 - 自动备份依赖 cron 触发器，`wrangler.jsonc` 已写入 `triggers.crons`，**改了触发器必须重新部署**；本地调试用 `wrangler dev --test-scheduled` 配合 `/__scheduled?cron=7+*+*+*+*` 触发。
 - 导入是覆盖式的：会清空现有分组 / 分类 / 标签 / 笔记 / 关联，建议先导出一份；导出文件里含正文，注意存放位置。

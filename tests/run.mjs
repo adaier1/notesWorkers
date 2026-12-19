@@ -84,7 +84,8 @@ fs.writeFileSync(
     'DELETE FROM tags;',
     'DELETE FROM categories;',
     'DELETE FROM nav_groups;',
-    "DELETE FROM app_settings WHERE key IN ('mcp_key');",
+    'DELETE FROM mcp_keys;',
+    "DELETE FROM app_settings WHERE key IN ('mcp_key', 'mcp_keys_seeded');",
   ].join('\n'),
 );
 sh('npx', ['wrangler', 'd1', 'execute', 'notes-db', '--local', `--persist-to=${PERSIST}`, '--file', resetSql]);
@@ -160,7 +161,7 @@ try {
   } catch {
     migRows = {};
   }
-  check('迁移全部应用（0001-0005）', Number(migRows.c) >= 5 && /0005/.test(String(migRows.last)), JSON.stringify(migRows));
+  check('迁移全部应用（0001-0006）', Number(migRows.c) >= 6 && /0006/.test(String(migRows.last)), JSON.stringify(migRows));
 
   /* -------------------------------- 搜索 -------------------------------- */
   section('全文搜索');
@@ -323,9 +324,11 @@ try {
   check('getNote 附带 links（新增字段，不破坏旧字段）', !!noteRes.data.note.links);
 
   /* MCP：旧工具行为 + 新工具存在 */
-  const key = (await req('/api/settings')).data.mcp_key;
-  const mcp = async (method, params) => {
-    const res = await fetch(`${BASE}/mcp?key=${encodeURIComponent(key)}`, {
+  const settings0 = await req('/api/settings');
+  const key = settings0.data.mcp_key;
+  check('首次打开设置自动播种一条默认密钥', Array.isArray(settings0.data.mcp_keys) && settings0.data.mcp_keys.length === 1 && settings0.data.mcp_keys[0].name === '默认设备', JSON.stringify(settings0.data.mcp_keys));
+  const mcp = async (method, params, k = key) => {
+    const res = await fetch(`${BASE}/mcp?key=${encodeURIComponent(k)}`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
@@ -361,6 +364,71 @@ try {
     body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
   });
   check('MCP 无 key 被拒绝', noAuth.status === 401);
+
+  const badKey = await fetch(`${BASE}/mcp?key=not-a-real-key`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+  });
+  check('MCP 错误 key 被拒绝', badKey.status === 401);
+
+  /* 多设备密钥：每条独立创建 / 使用 / 重置 / 删除 */
+  section('多 MCP 密钥');
+  const mk1 = await req('/api/mcp-keys', {
+    method: 'POST',
+    body: JSON.stringify({ name: '笔记本 · Cursor' }),
+  });
+  const k1 = mk1.data.mcp_key;
+  check('新建密钥成功并带独立地址', mk1.status === 201 && k1 && k1.name === '笔记本 · Cursor' && /\/mcp\?key=/.test(k1.mcp_url) && k1.key && k1.key !== key, JSON.stringify(mk1.data));
+  const list2 = await req('/api/mcp-keys');
+  check('列表返回两条密钥', list2.status === 200 && list2.data.keys.length === 2 && list2.data.keys.some((x) => x.id === k1.id), JSON.stringify(list2.data));
+
+  const mkDup = await req('/api/mcp-keys', { method: 'POST', body: JSON.stringify({ name: '笔记本 · cursor' }) });
+  check('同名密钥被拒绝', mkDup.status === 400 && mkDup.data.error === 'duplicate_name');
+
+  const mkAuto = await req('/api/mcp-keys', { method: 'POST', body: JSON.stringify({}) });
+  const k2 = mkAuto.data.mcp_key;
+  check('不填名称自动起名', mkAuto.status === 201 && k2.name === '设备 1', JSON.stringify(mkAuto.data));
+
+  check('新密钥可独立调用 MCP', (await mcp('tools/list', {}, k1.key)).result?.tools?.length >= 18);
+  check('旧密钥不受新密钥影响', (await mcp('tools/list', {}, key)).result?.tools?.length >= 18);
+  const bearerRes = await fetch(`${BASE}/mcp`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', authorization: `Bearer ${k1.key}` },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+  });
+  check('新密钥支持 Bearer 认证', bearerRes.status === 200);
+  const listUsed = await req('/api/mcp-keys');
+  const k1Used = listUsed.data.keys.find((x) => x.id === k1.id);
+  check('MCP 调用后记录最近使用时间', !!k1Used.last_used_at, JSON.stringify(k1Used));
+
+  const rot = await req(`/api/mcp-keys/${encodeURIComponent(k1.id)}/rotate`, { method: 'POST' });
+  const k1New = rot.data.mcp_key;
+  check('重置单条密钥返回新地址', rot.status === 200 && k1New.key && k1New.key !== k1.key && k1New.name === k1.name);
+  const oldK1Status = await fetch(`${BASE}/mcp?key=${encodeURIComponent(k1.key)}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+  });
+  check('重置后该设备旧密钥立即失效', oldK1Status.status === 401);
+  check('重置后新密钥可用', (await mcp('ping', {}, k1New.key)).result !== undefined);
+  check('重置一台设备不影响其他设备', (await mcp('ping', {}, key)).result !== undefined && (await mcp('ping', {}, k2.key)).result !== undefined);
+
+  const del = await req(`/api/mcp-keys/${encodeURIComponent(k1.id)}`, { method: 'DELETE' });
+  check('删除单条密钥成功', del.status === 200 && del.data.ok === true);
+  const delGoneStatus = await fetch(`${BASE}/mcp?key=${encodeURIComponent(k1New.key)}`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }),
+  });
+  check('删除后该设备密钥失效', delGoneStatus.status === 401);
+  check('删除后其余设备仍可用', (await mcp('ping', {}, key)).result !== undefined && (await mcp('ping', {}, k2.key)).result !== undefined);
+  const delAgain = await req(`/api/mcp-keys/${encodeURIComponent(k1.id)}`, { method: 'DELETE' });
+  check('删除不存在的密钥返回 404', delAgain.status === 404 && delAgain.data.error === 'not_found');
+
+  cookie = '';
+  const keysNoLogin = await req('/api/mcp-keys');
+  check('密钥接口需要登录', keysNoLogin.status === 401);
 
   const noSession = await fetch(`${BASE}/api/search?q=x`);
   check('搜索接口需要登录', noSession.status === 401);

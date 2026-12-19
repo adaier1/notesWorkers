@@ -1936,6 +1936,78 @@ input, select, textarea { font-family: inherit; }
 
 .hint-text { font-size: calc(10.5px * var(--fs)); color: var(--muted-2); }
 
+/* 设置 → Agent：多 MCP 密钥 */
+.mcp-create {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  padding: 10px 0 12px;
+}
+.mcp-create input {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  padding: 0 10px;
+  font-size: calc(12.5px * var(--fs));
+  color: var(--ink);
+  background: #fff;
+  outline: none;
+}
+.mcp-create input:focus { border-color: #b9bec8; box-shadow: 0 0 0 3px rgba(22, 24, 29, 0.04); }
+.mcp-create input::placeholder { color: var(--muted-2); }
+.mcp-create .btn-dark.sm {
+  flex: 0 0 auto;
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 8px;
+  font-size: calc(12px * var(--fs));
+}
+
+.mcp-key-list { display: flex; flex-direction: column; gap: 10px; }
+.mcp-key {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--soft-2);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.mcp-key-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.mcp-key-title { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.mcp-key-name {
+  font-size: calc(12.5px * var(--fs));
+  font-weight: 600;
+  color: var(--ink);
+  word-break: break-word;
+}
+.mcp-key-meta {
+  font-size: calc(10.5px * var(--fs));
+  color: var(--muted-2);
+  line-height: 1.5;
+  word-break: break-word;
+}
+.mcp-key-actions { display: flex; gap: 6px; flex: 0 0 auto; }
+.mcp-key .copy-field input { background: #fff; }
+.mcp-empty {
+  padding: 18px 14px;
+  border: 1px dashed var(--line-2);
+  border-radius: 10px;
+  background: var(--soft-2);
+  color: var(--muted);
+  font-size: calc(11.5px * var(--fs));
+  text-align: center;
+  line-height: 1.6;
+}
+
 .section-foot {
   display: flex;
   align-items: center;
