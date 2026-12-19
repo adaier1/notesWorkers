@@ -2259,24 +2259,41 @@ input, select, textarea { font-family: inherit; }
 .hint-text { font-size: calc(10.5px * var(--fs)); color: var(--muted-2); }
 
 /* 设置 → 备份：目录选择 / 分段胶囊 / 时间滚轮 */
-.dir-field { display: flex; align-items: center; gap: 8px; }
-.dir-field input { flex: 1; min-width: 0; }
+.dir-field { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
+.dir-field input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  box-shadow: none;
+  text-align: right;
+  color: var(--ink);
+}
+.dir-field input:focus {
+  border: 0;
+  box-shadow: none;
+  background: var(--soft);
+}
+.dir-field input::placeholder { text-align: right; }
 .dir-pick-btn {
-  flex: 0 0 36px;
-  width: 36px;
-  height: 34px;
+  flex: 0 0 28px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
   padding: 0;
-  border: 1px solid var(--line-2);
+  border: 0;
   border-radius: 8px;
-  background: #fff;
-  color: #5d6676;
+  background: transparent;
+  color: #6b7382;
   cursor: pointer;
-  transition: background 0.14s, border-color 0.14s, color 0.14s;
+  transition: background 0.14s, color 0.14s;
 }
 .dir-pick-btn svg { width: 17px; height: 17px; }
-.dir-pick-btn:hover { border-color: #bfc6d3; color: #16191f; background: var(--soft); }
+.dir-pick-btn:hover { color: #16191f; background: var(--soft); }
 
 /* 分段胶囊：复用首页排序 Tab 的白底胶囊，选中项带图标 */
 .seg-tabs { width: fit-content; max-width: 100%; flex-wrap: wrap; }
