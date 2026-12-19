@@ -92,6 +92,7 @@ const state = {
   route: 'list',   // list | detail | edit
   settingsTab: 'basic', // basic | agent | backup
   backupHour: 3,   // 备份时间滚轮当前值（切回备份分页时据此重新滚到正确位置）
+  backupMinute: 0,
   mcpKeys: [],     // 设置 → Agent：多 MCP 密钥列表
   currentId: null,
   note: null,      // 详情页用：按需拉回来的完整笔记（含正文与关联）
@@ -3021,6 +3022,7 @@ function setSettingsTab(name) {
   state.settingsTab = tab;
   /* 先记下滚轮目标值：面板从隐藏变可见时浏览器可能触发一次 scrollTop=0 的 scroll 事件 */
   const backupHour = state.backupHour ?? 3;
+  const backupMinute = state.backupMinute ?? 0;
   const nav = $('#settingsTabs');
   if (nav) {
     nav.querySelectorAll('[data-stab]').forEach((btn) => {
@@ -3034,7 +3036,7 @@ function setSettingsTab(name) {
   });
   // 面板隐藏时无法设置 scrollTop，切到备份分页后再把时间滚轮滚到当前值
   if (tab === 'backup') {
-    requestAnimationFrame(() => setHourWheel(backupHour, false));
+    requestAnimationFrame(() => setTimeWheel(backupHour, backupMinute, false));
   }
 }
 
@@ -3209,63 +3211,78 @@ function setSegValue(id, value) {
   }
 }
 
-/* 备份时间滚轮：横向排列 24 个整点，左右滚动 / 鼠标滚轮 / 键盘左右键 / 点击选择 */
-const WHEEL_ITEM_W = 72;
-let hourWheelReady = false;
+/* 备份时间滚轮：时、分两列横向排列，每列数字上下滑动选择（滚轮 / 触摸 / 点击 / 方向键） */
+const WHEEL_ITEM_H = 42;
+let timeWheelReady = false;
 
-function highlightHourWheel(h) {
-  const hour = Math.min(23, Math.max(0, Math.round(Number(h) || 0)));
-  state.backupHour = hour;
-  const hidden = $('#bkHour');
-  if (hidden) hidden.value = String(hour);
-  const scroll = $('#bkHourScroll');
-  if (!scroll) return;
+function paintTimeColumn(scroll, value, max) {
+  const v = Math.min(max, Math.max(0, Math.round(Number(value) || 0)));
   scroll.querySelectorAll('.wheel-item').forEach((el) => {
-    const on = Number(el.dataset.hour) === hour;
+    const on = Number(el.dataset.value) === v;
     el.classList.toggle('is-active', on);
     el.setAttribute('aria-selected', on ? 'true' : 'false');
   });
+  return v;
 }
 
 function setHourWheel(hour, smooth = false) {
   const h = Math.min(23, Math.max(0, Math.round(Number(hour) || 0)));
-  highlightHourWheel(h);
+  state.backupHour = h;
+  const hidden = $('#bkHour');
+  if (hidden) hidden.value = String(h);
   const scroll = $('#bkHourScroll');
   if (!scroll) return;
-  const left = h * WHEEL_ITEM_W;
-  if (Math.abs(scroll.scrollLeft - left) > 1) {
-    scroll.scrollTo({ left, behavior: smooth ? 'smooth' : 'auto' });
+  paintTimeColumn(scroll, h, 23);
+  const top = h * WHEEL_ITEM_H;
+  if (Math.abs(scroll.scrollTop - top) > 1) {
+    scroll.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
   }
 }
 
-/* 24 个小时选项，加载时铺一次 */
-function fillBackupHours() {
-  const scroll = $('#bkHourScroll');
-  if (!scroll || hourWheelReady) return;
-  hourWheelReady = true;
-  scroll.innerHTML = Array.from(
-    { length: 24 },
-    (_, h) =>
-      `<button type="button" class="wheel-item" data-hour="${h}" role="option" aria-selected="false">${String(h).padStart(2, '0')}:00</button>`,
-  ).join('');
-  const curVal = Number($('#bkHour')?.value);
-  const cur = Number.isFinite(curVal) ? Math.min(23, Math.max(0, curVal)) : 3;
-  highlightHourWheel(cur);
-  scroll.scrollLeft = cur * WHEEL_ITEM_W;
+function setMinuteWheel(minute, smooth = false) {
+  const m = Math.min(59, Math.max(0, Math.round(Number(minute) || 0)));
+  state.backupMinute = m;
+  const hidden = $('#bkMinute');
+  if (hidden) hidden.value = String(m);
+  const scroll = $('#bkMinuteScroll');
+  if (!scroll) return;
+  paintTimeColumn(scroll, m, 59);
+  const top = m * WHEEL_ITEM_H;
+  if (Math.abs(scroll.scrollTop - top) > 1) {
+    scroll.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+  }
+}
 
+function setTimeWheel(hour, minute, smooth = false) {
+  setHourWheel(hour, smooth);
+  setMinuteWheel(minute, smooth);
+}
+
+function buildTimeColumn(scroll, max) {
+  scroll.innerHTML = Array.from(
+    { length: max + 1 },
+    (_, v) =>
+      `<button type="button" class="wheel-item" data-value="${v}" role="option" aria-selected="false">${String(v).padStart(2, '0')}</button>`,
+  ).join('');
+}
+
+function bindTimeColumn(scroll, hiddenId, max, setter, stateKey) {
   scroll.addEventListener('click', (e) => {
     const item = e.target.closest('.wheel-item');
-    if (item) setHourWheel(Number(item.dataset.hour), true);
+    if (item) setter(Number(item.dataset.value), true);
   });
   scroll.addEventListener(
     'scroll',
     () => {
-      const h = Math.min(23, Math.max(0, Math.round(scroll.scrollLeft / WHEEL_ITEM_W)));
-      highlightHourWheel(h);
+      const v = Math.min(max, Math.max(0, Math.round(scroll.scrollTop / WHEEL_ITEM_H)));
+      const hidden = $(hiddenId);
+      if (hidden) hidden.value = String(v);
+      state[stateKey] = v;
+      paintTimeColumn(scroll, v, max);
     },
     { passive: true },
   );
-  // 鼠标滚轮一次走一格；触屏 / 触控板横向滑动由原生滚动 + CSS scroll-snap 吸附到整格
+  // 鼠标滚轮一次走一格；触屏上下滑动由原生滚动 + CSS scroll-snap 吸附到整格
   let wheelAcc = 0;
   let wheelLock = 0;
   scroll.addEventListener(
@@ -3273,26 +3290,53 @@ function fillBackupHours() {
     (e) => {
       e.preventDefault();
       const now = Date.now();
-      const delta = Math.abs(e.deltaX) > Math.abs(e.deltaY) ? e.deltaX : e.deltaY;
-      wheelAcc += delta;
+      wheelAcc += e.deltaY;
       if (now < wheelLock || Math.abs(wheelAcc) < 24) return;
       const dir = wheelAcc > 0 ? 1 : -1;
       wheelAcc = 0;
       wheelLock = now + 70;
-      const curHour = Number($('#bkHour')?.value) || 0;
-      const next = Math.min(23, Math.max(0, curHour + dir));
-      if (next !== curHour) setHourWheel(next, true);
+      const cur = Number($(hiddenId)?.value) || 0;
+      const next = Math.min(max, Math.max(0, cur + dir));
+      if (next !== cur) setter(next, true);
     },
     { passive: false },
   );
+}
+
+/* 24 小时 + 60 分钟两列，加载时铺一次 */
+function fillBackupHours() {
+  const hourScroll = $('#bkHourScroll');
+  const minScroll = $('#bkMinuteScroll');
+  if (!hourScroll || !minScroll || timeWheelReady) return;
+  timeWheelReady = true;
+  buildTimeColumn(hourScroll, 23);
+  buildTimeColumn(minScroll, 59);
+  const hv = Number($('#bkHour')?.value);
+  const mv = Number($('#bkMinute')?.value);
+  const h = Number.isFinite(hv) ? Math.min(23, Math.max(0, Math.round(hv))) : 3;
+  const m = Number.isFinite(mv) ? Math.min(59, Math.max(0, Math.round(mv))) : 0;
+  state.backupHour = h;
+  state.backupMinute = m;
+  paintTimeColumn(hourScroll, h, 23);
+  paintTimeColumn(minScroll, m, 59);
+  hourScroll.scrollTop = h * WHEEL_ITEM_H;
+  minScroll.scrollTop = m * WHEEL_ITEM_H;
+  bindTimeColumn(hourScroll, '#bkHour', 23, setHourWheel, 'backupHour');
+  bindTimeColumn(minScroll, '#bkMinute', 59, setMinuteWheel, 'backupMinute');
   $('#bkHourWheel')?.addEventListener('keydown', (e) => {
-    const prev = e.key === 'ArrowLeft' || e.key === 'ArrowUp';
-    const next = e.key === 'ArrowRight' || e.key === 'ArrowDown';
-    if (!prev && !next) return;
+    const up = e.key === 'ArrowUp';
+    const down = e.key === 'ArrowDown';
+    const left = e.key === 'ArrowLeft';
+    const right = e.key === 'ArrowRight';
+    if (!up && !down && !left && !right) return;
     e.preventDefault();
-    const curHour = Number($('#bkHour')?.value) || 0;
-    const target = Math.min(23, Math.max(0, curHour + (next ? 1 : -1)));
-    setHourWheel(target, true);
+    if (up || down) {
+      const cur = Number($('#bkHour')?.value) || 0;
+      setHourWheel(cur + (down ? 1 : -1), true);
+    } else {
+      const cur = Number($('#bkMinute')?.value) || 0;
+      setMinuteWheel(cur + (right ? 1 : -1), true);
+    }
   });
 }
 
@@ -3310,6 +3354,7 @@ function backupFormBody() {
     dir: $('#bkDir').value.trim(),
     freq: segValue('#bkFreq') || 'daily',
     hour: Number($('#bkHour').value) || 0,
+    minute: Number($('#bkMinute').value) || 0,
     weekday: Number(segValue('#bkWeekday')) || 0,
     keepDays: Number(segValue('#bkKeep')) || 0,
     tzOffset: tzOffsetMinutes(),
@@ -3347,7 +3392,11 @@ async function loadBackupConfig() {
     $('#bkUser').value = cfg.user || '';
     $('#bkDir').value = cfg.dir || 'notes';
     setSegValue('#bkFreq', cfg.freq === 'weekly' ? 'weekly' : 'daily');
-    setHourWheel(typeof cfg.hour === 'number' ? cfg.hour : 3, false);
+    setTimeWheel(
+      typeof cfg.hour === 'number' ? cfg.hour : 3,
+      typeof cfg.minute === 'number' ? cfg.minute : 0,
+      false,
+    );
     setSegValue('#bkWeekday', String(typeof cfg.weekday === 'number' ? cfg.weekday : 1));
     setSegValue('#bkKeep', String(typeof cfg.keep === 'number' ? cfg.keep : 30));
     $('#bkTz').value = tzLabel(tzOffsetMinutes());

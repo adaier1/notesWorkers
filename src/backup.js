@@ -73,6 +73,7 @@ const SETTING_KEYS = {
   dir: 'backup_dir',
   freq: 'backup_freq',
   hour: 'backup_hour',
+  minute: 'backup_minute',
   weekday: 'backup_weekday',
   keep: 'backup_keep_days',
   tz: 'backup_tz_offset',
@@ -117,6 +118,7 @@ async function readConfig(env) {
   const legacyHours = num('hours', 0);
   const freq = pick('freq') === 'weekly' ? 'weekly' : pick('freq') === 'daily' ? 'daily' : legacyHours >= 168 ? 'weekly' : 'daily';
   const hour = Math.min(23, Math.max(0, num('hour', 3)));
+  const minute = Math.min(59, Math.max(0, num('minute', 0)));
   const weekday = Math.min(6, Math.max(0, num('weekday', 1)));
   const keep = Math.max(0, num('keep', 30));
   const tz = Math.min(840, Math.max(-720, num('tz', 480)));
@@ -129,6 +131,7 @@ async function readConfig(env) {
     dir: pick('dir') || 'notes',
     freq,
     hour,
+    minute,
     weekday,
     keep,
     tz,
@@ -152,6 +155,7 @@ export async function webdavPublicConfig(env) {
     dir: cfg.dir,
     freq: cfg.freq,
     hour: cfg.hour,
+    minute: cfg.minute,
     weekday: cfg.weekday,
     keep: cfg.keep,
     tz: cfg.tz,
@@ -188,6 +192,7 @@ export async function applyWebdavConfig(env, patch = {}, { verify = false } = {}
   const dir = String(use(patch.dir, cur.dir)).trim().replace(/^\/+|\/+$/g, '');
   const freq = use(patch.freq, cur.freq) === 'weekly' ? 'weekly' : 'daily';
   const hour = clamp(use(patch.hour, cur.hour), 0, 23, cur.hour);
+  const minute = clamp(use(patch.minute, cur.minute), 0, 59, cur.minute);
   const weekday = clamp(use(patch.weekday, cur.weekday), 0, 6, cur.weekday);
   const keep = clamp(use(patch.keepDays, cur.keep), 0, 3650, cur.keep);
   const tz = clamp(use(patch.tzOffset, cur.tz), -720, 840, cur.tz);
@@ -214,6 +219,7 @@ export async function applyWebdavConfig(env, patch = {}, { verify = false } = {}
   await setSetting(env, SETTING_KEYS.dir, dir);
   await setSetting(env, SETTING_KEYS.freq, freq);
   await setSetting(env, SETTING_KEYS.hour, hour);
+  await setSetting(env, SETTING_KEYS.minute, minute);
   await setSetting(env, SETTING_KEYS.weekday, weekday);
   await setSetting(env, SETTING_KEYS.keep, keep);
   await setSetting(env, SETTING_KEYS.tz, tz);
@@ -723,13 +729,33 @@ export async function runScheduledBackup(env) {
   const cfg = await readConfig(env);
   if (!cfg.enabled || !cfg.url) return { skipped: 'disabled' };
 
-  const now = localParts(cfg.tz, Date.now());
-  if (now.hour < cfg.hour) return { skipped: 'before_time' };
-  if (cfg.freq === 'weekly' && now.wd !== cfg.weekday) return { skipped: 'wrong_weekday' };
+  // 把“当前本地时间”平移成 UTC 毫秒来算，避免 Server 时区影响
+  const nowLocal = Date.now() + cfg.tz * 60000;
+  const d = new Date(nowLocal);
+  const todayMidnight = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
+  const dueToday = todayMidnight + (cfg.hour * 60 + cfg.minute) * 60000;
+  const todayMatches = cfg.freq !== 'weekly' || d.getUTCDay() === cfg.weekday;
 
+  let due;
+  if (todayMatches && dueToday <= nowLocal) {
+    due = dueToday;
+  } else {
+    // 今天的点还没到（或今天不是设定的星期几）：看昨天的点是否刚过（跨午夜，如 23:50 在次日 00:07 检查）
+    const yDue = dueToday - 86400000;
+    const yMatches = cfg.freq !== 'weekly' || new Date(yDue).getUTCDay() === cfg.weekday;
+    if (yMatches && nowLocal - yDue < 3600000) {
+      due = yDue;
+    } else if (!todayMatches) {
+      return { skipped: 'wrong_weekday' };
+    } else {
+      return { skipped: 'before_time' };
+    }
+  }
+
+  // 最近一次应执行的时刻已经成功备份过就跳过（cron 每小时一次，允许到点后一小时内补跑）
   if (cfg.last.at && cfg.last.status === 'ok') {
-    const last = localParts(cfg.tz, Date.parse(cfg.last.at));
-    if (last.y === now.y && last.mo === now.mo && last.day === now.day) {
+    const lastMs = Date.parse(cfg.last.at);
+    if (!Number.isNaN(lastMs) && lastMs >= due - cfg.tz * 60000) {
       return { skipped: 'already_today' };
     }
   }

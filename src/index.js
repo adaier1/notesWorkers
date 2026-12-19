@@ -1698,6 +1698,7 @@ const MCP_TOOLS = [
         dir: { type: 'string', description: '备份目录（相对地址，默认 notes；不存在会自动创建）' },
         frequency: { type: 'string', enum: ['daily', 'weekly'], description: '备份频率：daily 每天 / weekly 每周，默认 daily' },
         hour: { type: 'number', description: '执行时间的小时（0-23，按 tz_offset 时区算），默认 3 点' },
+        minute: { type: 'number', description: '执行时间的分钟（0-59，按 tz_offset 时区算），默认 0 分' },
         weekday: { type: 'number', description: '每周模式下星期几：0=周日、1=周一 … 6=周六，默认 1' },
         keep_days: { type: 'number', description: '旧备份保留天数，0 表示永久保留，默认 30' },
         tz_offset: { type: 'number', description: '用户时区相对 UTC 的分钟数（中国是 480），默认 480' },
@@ -2341,7 +2342,7 @@ function tzText(off) {
 }
 
 function backupScheduleText(cfg) {
-  const at = `${String(cfg.hour).padStart(2, '0')}:00`;
+  const at = `${String(cfg.hour).padStart(2, '0')}:${String(cfg.minute || 0).padStart(2, '0')}`;
   const when = cfg.freq === 'weekly' ? `每周${WEEKDAY_NAMES[cfg.weekday] || ''} ${at}` : `每天 ${at}`;
   return `${when}（${tzText(cfg.tz)}）`;
 }
@@ -2377,6 +2378,7 @@ async function toolConfigureWebdav(args, env) {
   if (args.dir !== undefined) patch.dir = String(args.dir);
   if (args.frequency !== undefined) patch.freq = String(args.frequency);
   if (args.hour !== undefined) patch.hour = Number(args.hour);
+  if (args.minute !== undefined) patch.minute = Number(args.minute);
   if (args.weekday !== undefined) patch.weekday = Number(args.weekday);
   if (args.keep_days !== undefined) patch.keepDays = Number(args.keep_days);
   if (args.tz_offset !== undefined) patch.tzOffset = Number(args.tz_offset);

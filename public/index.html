@@ -313,13 +313,20 @@
               </div>
 
               <div class="row">
-                <div class="row-label">备份时间<span>左右滑动选择时间（按下面的时区算）</span></div>
+                <div class="row-label">备份时间<span>时、分两列横向排列，上下滑动数字选择（按下面的时区算）</span></div>
                 <div class="row-control">
-                  <div class="wheel" id="bkHourWheel" role="listbox" aria-label="备份时间" tabindex="0">
-                    <div class="wheel-band" aria-hidden="true"></div>
-                    <div class="wheel-scroll" id="bkHourScroll"></div>
+                  <div class="time-wheel" id="bkHourWheel" role="group" aria-label="备份时间" tabindex="0">
+                    <div class="time-band" aria-hidden="true"></div>
+                    <div class="time-col">
+                      <div class="time-col-scroll" id="bkHourScroll" role="listbox" aria-label="小时"></div>
+                    </div>
+                    <div class="time-colon" aria-hidden="true">:</div>
+                    <div class="time-col">
+                      <div class="time-col-scroll" id="bkMinuteScroll" role="listbox" aria-label="分钟"></div>
+                    </div>
                   </div>
                   <input type="hidden" id="bkHour" value="3" />
+                  <input type="hidden" id="bkMinute" value="0" />
                 </div>
               </div>
 

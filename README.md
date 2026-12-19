@@ -92,7 +92,7 @@ https://<你的域名>/mcp?key=<这条密钥自己的 key>
 | `update_note` | 改标题 / 正文 / 分类 / 标签 / 状态；正文里同样可用 `[[笔记标题]]` 建立关联与 Markdown 超链接 |
 | `list_categories` | 列出分类与标签及笔记数 |
 | `get_backup_config` | 查看 WebDAV 自动备份配置与最近一次备份结果（密码只显示是否已设置） |
-| `configure_webdav_backup` | 让 agent 直接把 WebDAV 自动备份配好：地址、账号、密码、目录、每天 / 每周 + 执行时间、旧备份保留天数。只传要改的字段即可；默认先上传测试文件验证连接，失败不落库 |
+| `configure_webdav_backup` | 让 agent 直接把 WebDAV 自动备份配好：地址、账号、密码、目录、每天 / 每周 + 执行时间（时、分）、旧备份保留天数。只传要改的字段即可；默认先上传测试文件验证连接，失败不落库 |
 | `run_backup_now` | 不等定时，立刻备份一次并清理过期备份 |
 | `prune_backups` | 按当前保留天数手动清理远程旧备份 |
 
@@ -190,7 +190,7 @@ NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts
 | --- | --- |
 | 地址 / 账号 / 密码 | 地址路径里没有 `dav` 会自动补 `/dav/`（如 `http://host:5244/` → `http://host:5244/dav/`）；密码只存服务端，接口只回「是否已设置」，页面留空表示沿用已保存的密码 |
 | 目录 | 可手动输入，也可点右侧文件夹图标弹窗浏览账号下的目录并选择（支持进入子目录、返回上级、直接选当前目录）；不存在会逐级 `MKCOL` 创建 |
-| 频率 + 时间 | 每天或每周（星期几点选胶囊 Tab）+ 横向时间条左右滑动选择整点时间（0–23，支持鼠标滚轮 / 触摸滑动 / 点击 / 方向键），按浏览器时区换算后存成 `UTC 偏移` |
+| 频率 + 时间 | 每天或每周（星期几点选胶囊 Tab）+ 备份时间：时、分两列横向排列的竖向滚轮，数字上下滑动选择（0–23 时 / 0–59 分，支持鼠标滚轮 / 触摸 / 点击 / 方向键）；按浏览器时区换算后存成 `UTC 偏移`，Worker 每小时检查一次，到点后一小时内执行 |
 | 清理旧备份 | 胶囊 Tab 选择保留 7 / 30 / 90 天或永久；每次上传成功后用 `PROPFIND` 列目录，只删本站 `notes-backup-*.json` 中超期的文件 |
 
 - 调度靠 `wrangler.jsonc` 里每小时一次 cron（`:07`），**是否到点由应用层判断**：过了设定小时就补跑、当天成功过就跳过、失败会在下一个整点重试。改时间/频率不需要重新部署，但**首次启用 cron 触发器需要重新部署一次**。
@@ -278,7 +278,7 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 - `categories`：分类，归属某个分组，带 `icon` 与 `sort`
 - `tags`：标签，带 `hue`（色相，决定小圆点和标签底色）
 - `auth`：单行凭据表（`username / salt / hash / iterations`），由首次登录或设置页写入
-- `app_settings`：键值配置，存备份相关键（`backup_url / backup_user / backup_pass / backup_dir / backup_freq / backup_hour / backup_weekday / backup_keep_days / backup_tz_offset / backup_last_*`）与 MCP 初始化标记 `mcp_keys_seeded`
+- `app_settings`：键值配置，存备份相关键（`backup_url / backup_user / backup_pass / backup_dir / backup_freq / backup_hour / backup_minute / backup_weekday / backup_keep_days / backup_tz_offset / backup_last_*`）与 MCP 初始化标记 `mcp_keys_seeded`
 - `mcp_keys`（0006）：多 MCP 密钥，每行一条设备接入凭据（`id / name / key / created_at / last_used_at / last_used_ip`），`key` 唯一；MCP 端点按 `key` 匹配到设备并更新最近使用时间
 - `notes`：笔记，`tags` 存 JSON 数组；`excerpt` 和 `word_count` 在写入时由 Worker 生成
 - `note_categories`：笔记 ↔ 分类的关联表（一篇笔记可挂多个分类，`sort` 决定展示顺序）。`notes.category_id` 退化为「主分类」= 第一个勾选的分类，只为兼容旧逻辑保留
