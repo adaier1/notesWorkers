@@ -276,8 +276,8 @@
               </div>
 
               <div class="row">
-                <div class="row-label">WebDAV 地址<span>例如 https://dav.jianguoyun.com/dav/</span></div>
-                <div class="row-control"><input id="bkUrl" type="url" placeholder="https://…" autocomplete="off" /></div>
+                <div class="row-label">WebDAV 地址<span>如 https://dav.jianguoyun.com/dav/；没写 dav 会自动补全</span></div>
+                <div class="row-control"><input id="bkUrl" type="url" placeholder="https://host:5244/" autocomplete="off" /></div>
               </div>
 
               <div class="row">
@@ -291,39 +291,50 @@
               </div>
 
               <div class="row">
-                <div class="row-label">备份目录<span>相对地址，不存在会自动创建</span></div>
-                <div class="row-control"><input id="bkDir" type="text" placeholder="notes" autocomplete="off" spellcheck="false" /></div>
+                <div class="row-label">备份目录<span>点右侧文件夹图标从账号里的目录选择，不存在会自动创建</span></div>
+                <div class="row-control">
+                  <div class="dir-field">
+                    <input id="bkDir" type="text" placeholder="notes" autocomplete="off" spellcheck="false" />
+                    <button type="button" class="dir-pick-btn" id="bkDirPick" title="选择文件夹" aria-label="选择 WebDAV 文件夹">
+                      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6H9l2 2.2h7A2.5 2.5 0 0 1 20.5 10.5v6A2.5 2.5 0 0 1 18 19H5.5A2.5 2.5 0 0 1 3 16.5v-8Z"/><path d="m9.5 14 2 2 3.5-3.8"/></svg>
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div class="row">
                 <div class="row-label">备份频率<span>Worker 每小时检查一次，到点后一小时内执行</span></div>
                 <div class="row-control">
-                  <select id="bkFreq">
-                    <option value="daily">每天</option>
-                    <option value="weekly">每周</option>
-                  </select>
+                  <div class="tabs seg-tabs" id="bkFreq" role="tablist" aria-label="备份频率">
+                    <button type="button" class="sort-btn is-active" data-value="daily" role="tab" aria-selected="true"><span class="seg-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="8.2"/><path d="M12 7.4V12l3.1 1.9"/></svg></span>每天</button>
+                    <button type="button" class="sort-btn" data-value="weekly" role="tab" aria-selected="false"><span class="seg-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="5.5" width="16" height="14.5" rx="2.5"/><path d="M8 3.5v4M16 3.5v4M4 10h16"/></svg></span>每周</button>
+                  </div>
                 </div>
               </div>
 
               <div class="row">
-                <div class="row-label">备份时间<span>按下面的时区算</span></div>
+                <div class="row-label">备份时间<span>上下滑动滚轮选择（按下面的时区算）</span></div>
                 <div class="row-control">
-                  <select id="bkHour"></select>
+                  <div class="wheel" id="bkHourWheel" role="listbox" aria-label="备份时间" tabindex="0">
+                    <div class="wheel-band" aria-hidden="true"></div>
+                    <div class="wheel-scroll" id="bkHourScroll"></div>
+                  </div>
+                  <input type="hidden" id="bkHour" value="3" />
                 </div>
               </div>
 
               <div class="row" id="bkWeekdayRow" hidden>
                 <div class="row-label">星期几<span>只在「每周」时生效</span></div>
                 <div class="row-control">
-                  <select id="bkWeekday">
-                    <option value="1">周一</option>
-                    <option value="2">周二</option>
-                    <option value="3">周三</option>
-                    <option value="4">周四</option>
-                    <option value="5">周五</option>
-                    <option value="6">周六</option>
-                    <option value="0">周日</option>
-                  </select>
+                  <div class="tabs seg-tabs seg-compact" id="bkWeekday" role="tablist" aria-label="星期几">
+                    <button type="button" class="sort-btn is-active" data-value="1" role="tab" aria-selected="true">周一</button>
+                    <button type="button" class="sort-btn" data-value="2" role="tab" aria-selected="false">周二</button>
+                    <button type="button" class="sort-btn" data-value="3" role="tab" aria-selected="false">周三</button>
+                    <button type="button" class="sort-btn" data-value="4" role="tab" aria-selected="false">周四</button>
+                    <button type="button" class="sort-btn" data-value="5" role="tab" aria-selected="false">周五</button>
+                    <button type="button" class="sort-btn" data-value="6" role="tab" aria-selected="false">周六</button>
+                    <button type="button" class="sort-btn" data-value="0" role="tab" aria-selected="false">周日</button>
+                  </div>
                 </div>
               </div>
 
@@ -335,12 +346,12 @@
               <div class="row">
                 <div class="row-label">清理旧备份<span>上传成功后，删掉超过这个时间的备份</span></div>
                 <div class="row-control">
-                  <select id="bkKeep">
-                    <option value="7">保留 7 天</option>
-                    <option value="30">保留 30 天</option>
-                    <option value="90">保留 90 天</option>
-                    <option value="0">永久保留</option>
-                  </select>
+                  <div class="tabs seg-tabs" id="bkKeep" role="tablist" aria-label="清理旧备份">
+                    <button type="button" class="sort-btn" data-value="7" role="tab" aria-selected="false">7 天</button>
+                    <button type="button" class="sort-btn is-active" data-value="30" role="tab" aria-selected="true">30 天</button>
+                    <button type="button" class="sort-btn" data-value="90" role="tab" aria-selected="false">90 天</button>
+                    <button type="button" class="sort-btn" data-value="0" role="tab" aria-selected="false">永久</button>
+                  </div>
                 </div>
               </div>
 
@@ -530,6 +541,39 @@
         <div class="filter-tag-actions">
           <button type="button" class="btn-ghost" id="tagFilterClear">清空</button>
           <button type="button" class="btn-dark" id="tagFilterApply">确认</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- WebDAV 文件夹选择弹窗 -->
+  <div class="modal" id="dirPickerModal" hidden>
+    <div class="modal-mask" data-dirpicker-close></div>
+    <div class="modal-card dirpicker-card" role="dialog" aria-modal="true" aria-labelledby="dirPickerTitle" tabindex="-1">
+      <div class="modal-head">
+        <div class="modal-titles">
+          <h2 id="dirPickerTitle">选择备份目录</h2>
+          <p>浏览 WebDAV 账号下的文件夹，点文件夹进入，或直接点右侧「选择」；确认后备份文件会存放在所选目录里。</p>
+        </div>
+        <button type="button" class="modal-x" data-dirpicker-close title="关闭">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+        </button>
+      </div>
+
+      <div class="modal-body dirpicker-body">
+        <div class="dirpicker-bar">
+          <button type="button" class="btn-ghost sm" id="dirPickerUp">↑ 上级</button>
+          <div class="dirpicker-crumb" id="dirPickerCrumb">/</div>
+          <button type="button" class="btn-ghost sm" id="dirPickerRefresh">刷新</button>
+        </div>
+        <div class="dirpicker-list" id="dirPickerList" role="listbox" aria-label="文件夹列表"></div>
+      </div>
+
+      <div class="modal-foot">
+        <span class="modal-hint" id="dirPickerHint">当前：/</span>
+        <div class="filter-tag-actions">
+          <button type="button" class="btn-ghost" data-dirpicker-close>取消</button>
+          <button type="button" class="btn-dark" id="dirPickerChoose">选择当前目录</button>
         </div>
       </div>
     </div>

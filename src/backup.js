@@ -123,7 +123,7 @@ async function readConfig(env) {
 
   return {
     enabled: pick('enabled') === '1',
-    url: pick('url'),
+    url: normalizeWebdavUrl(pick('url')),
     user: pick('user'),
     pass: pick('pass'),
     dir: pick('dir') || 'notes',
@@ -183,7 +183,7 @@ export async function applyWebdavConfig(env, patch = {}, { verify = false } = {}
     return Math.min(max, Math.max(min, Math.round(n)));
   };
 
-  const url = String(use(patch.url, cur.url)).trim();
+  const url = normalizeWebdavUrl(String(use(patch.url, cur.url)).trim());
   const user = String(use(patch.user, cur.user)).trim();
   const dir = String(use(patch.dir, cur.dir)).trim().replace(/^\/+|\/+$/g, '');
   const freq = use(patch.freq, cur.freq) === 'weekly' ? 'weekly' : 'daily';
@@ -400,6 +400,24 @@ export async function restoreBackup(env, payload) {
 
 /* --------------------------------- WebDAV -------------------------------- */
 
+/* 地址自动补全：路径里没有 dav 时补 /dav/（例如 AList 的 http://host:5244/ → http://host:5244/dav/）；
+   已有 dav（/dav/、/webdav/、Nextcloud 的 /remote.php/dav/...）只补末尾斜杠 */
+export function normalizeWebdavUrl(raw) {
+  const s = String(raw || '').trim();
+  if (!s || !/^https?:\/\//i.test(s)) return s;
+  try {
+    const u = new URL(s);
+    if (!/dav/i.test(u.pathname)) {
+      u.pathname = `${u.pathname.replace(/\/+$/, '')}/dav/`.replace(/\/{2,}/g, '/');
+    } else if (!u.pathname.endsWith('/')) {
+      u.pathname += '/';
+    }
+    return u.href;
+  } catch {
+    return s;
+  }
+}
+
 function authHeader(cfg) {
   const raw = `${cfg.user || ''}:${cfg.pass || ''}`;
   const bytes = new TextEncoder().encode(raw);
@@ -549,6 +567,102 @@ async function probeWebdav(cfg) {
 export async function testWebdavConnection(env) {
   const cfg = await readConfig(env);
   return probeWebdav(cfg);
+}
+
+/* 目录选择器：用当前表单里的地址 / 账号 / 密码（密码留空则沿用已保存的）列出指定目录下的子文件夹 */
+export async function listWebdavDirectories(env, body = {}) {
+  const cur = await readConfig(env);
+  const url = normalizeWebdavUrl(String(body.url === undefined ? cur.url : body.url).trim());
+  const user = String(body.user === undefined ? cur.user : body.user).trim();
+  const pass = body.pass ? String(body.pass) : cur.pass;
+  let dir = String(body.dir === undefined ? '' : body.dir)
+    .trim()
+    .replace(/^\/+|\/+$/g, '');
+
+  if (!url) return { error: 'missing_url', message: '先填 WebDAV 地址' };
+  if (!/^https?:\/\//i.test(url)) return { error: 'bad_url', message: 'WebDAV 地址要以 http:// 或 https:// 开头' };
+  if (!user) return { error: 'missing_user', message: '先填 WebDAV 账号' };
+  if (!pass) return { error: 'missing_pass', message: '先填 WebDAV 密码' };
+
+  const base = url.replace(/\/+$/, '');
+  const propfind = (path) => {
+    const seg = path ? '/' + path.split('/').filter(Boolean).map((s) => encodeURIComponent(s)).join('/') : '';
+    return fetch(`${base}${seg}/`, {
+      method: 'PROPFIND',
+      headers: {
+        authorization: authHeader({ user, pass }),
+        depth: '1',
+        'content-type': 'application/xml; charset=utf-8',
+      },
+      body:
+        '<?xml version="1.0" encoding="utf-8"?>' +
+        '<d:propfind xmlns:d="DAV:"><d:prop><d:resourcetype/></d:prop></d:propfind>',
+    });
+  };
+  let res;
+  try {
+    res = await propfind(dir);
+    // 配置里的目录还不存在（例如默认 notes 尚未建）时回退到根目录
+    if (res.status === 404 && dir) {
+      dir = '';
+      res = await propfind('');
+    }
+  } catch (e) {
+    const raw = String((e && e.message) || e);
+    const hint = /Network connection lost|fetch failed|ECONNREFUSED|timed out/i.test(raw)
+      ? `${raw}（地址或端口可能不对，也可能网盘不允许这个 Worker 访问）`
+      : raw;
+    return { error: 'webdav_error', message: hint };
+  }
+  if (!res.ok) {
+    const extra =
+      res.status === 401
+        ? '：账号或密码不对'
+        : res.status === 403
+          ? '：没有权限访问这个目录'
+          : res.status === 404
+            ? '：目录不存在'
+            : res.status === 405
+              ? '：这个地址不支持 WebDAV 列目录'
+              : '';
+    return { error: 'webdav_failed', status: res.status, message: `读取目录失败（HTTP ${res.status}）${extra}` };
+  }
+
+  const xml = await res.text();
+  const baseObj = new URL(base + '/');
+  const basePath = decodeURIComponent(baseObj.pathname).replace(/\/+$/, '');
+  const curPath = dir.replace(/\/+$/, '');
+  const dirs = [];
+  const seen = new Set();
+  const blockRe = /<(?:[\w.-]+:)?response\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?response>/gi;
+  for (const block of xml.matchAll(blockRe)) {
+    const bodyXml = block[1] || '';
+    const hrefM = /<(?:[\w.-]+:)?href[^>]*>([^<]+)<\/(?:[\w.-]+:)?href>/i.exec(bodyXml);
+    if (!hrefM) continue;
+    const rawHref = hrefM[1].trim();
+    const isCollection = /<(?:[\w.-]+:)?collection\b/i.test(bodyXml) || rawHref.endsWith('/');
+    if (!isCollection) continue;
+    let hrefPath;
+    try {
+      const u = rawHref.startsWith('http://') || rawHref.startsWith('https://') ? new URL(rawHref) : new URL(rawHref, baseObj);
+      hrefPath = decodeURIComponent(u.pathname).replace(/\/+$/, '');
+    } catch {
+      continue;
+    }
+    if (basePath && hrefPath !== basePath && !hrefPath.startsWith(basePath + '/')) continue;
+    const relRaw = basePath ? hrefPath.slice(basePath.length) : hrefPath;
+    const rel = relRaw.replace(/^\/+|\/+$/g, '');
+    if (!rel || rel === curPath) continue;
+    const prefix = curPath ? curPath + '/' : '';
+    if (!rel.startsWith(prefix)) continue;
+    const rest = rel.slice(prefix.length);
+    if (!rest || rest.includes('/')) continue;
+    if (seen.has(rest)) continue;
+    seen.add(rest);
+    dirs.push({ name: rest, path: rel });
+  }
+  dirs.sort((a, b) => String(a.name).localeCompare(String(b.name), 'zh', { numeric: true }));
+  return { ok: true, path: curPath, dirs };
 }
 
 export async function runBackupNow(env) {

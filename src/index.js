@@ -39,6 +39,7 @@ import {
   saveWebdavConfig,
   applyWebdavConfig,
   testWebdavConnection,
+  listWebdavDirectories,
   runBackupNow,
   runScheduledBackup,
   pruneOldBackups,
@@ -449,6 +450,16 @@ async function handleApi(request, env, url) {
       if (method === 'POST' && action === 'test') {
         const res = await testWebdavConnection(env);
         return res.error ? json(res, 502) : json(res);
+      }
+      if (method === 'POST' && action === 'list') {
+        let body = {};
+        try {
+          body = await request.json();
+        } catch {
+          body = {};
+        }
+        const res = await listWebdavDirectories(env, body);
+        return res.error ? json(res, res.error === 'webdav_error' || res.error === 'webdav_failed' ? 502 : 400) : json(res);
       }
       if (method === 'POST' && action === 'run') {
         const res = await runBackupNow(env);

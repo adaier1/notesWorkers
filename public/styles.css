@@ -2258,6 +2258,102 @@ input, select, textarea { font-family: inherit; }
 
 .hint-text { font-size: calc(10.5px * var(--fs)); color: var(--muted-2); }
 
+/* 设置 → 备份：目录选择 / 分段胶囊 / 时间滚轮 */
+.dir-field { display: flex; align-items: center; gap: 8px; }
+.dir-field input { flex: 1; min-width: 0; }
+.dir-pick-btn {
+  flex: 0 0 36px;
+  width: 36px;
+  height: 34px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line-2);
+  border-radius: 8px;
+  background: #fff;
+  color: #5d6676;
+  cursor: pointer;
+  transition: background 0.14s, border-color 0.14s, color 0.14s;
+}
+.dir-pick-btn svg { width: 17px; height: 17px; }
+.dir-pick-btn:hover { border-color: #bfc6d3; color: #16191f; background: var(--soft); }
+
+/* 分段胶囊：复用首页排序 Tab 的白底胶囊，选中项带图标 */
+.seg-tabs { width: fit-content; max-width: 100%; flex-wrap: wrap; }
+.seg-tabs .sort-btn { display: inline-flex; align-items: center; gap: 5px; }
+.seg-tabs .seg-ico { display: none; width: 13px; height: 13px; place-items: center; }
+.seg-tabs .seg-ico svg { width: 13px; height: 13px; display: block; }
+.seg-tabs .sort-btn.is-active .seg-ico { display: inline-grid; }
+.seg-tabs.seg-compact .sort-btn { padding: 6px 8px; font-size: calc(11px * var(--fs)); }
+
+/* 备份时间滚轮：白底卡片 + 居中高亮带，上下滚动 / 滚轮 / 点击 / 方向键 */
+.wheel {
+  position: relative;
+  width: 136px;
+  height: 126px;
+  border: 1px solid #eceef3;
+  border-radius: 14px;
+  background: #fff;
+  overflow: hidden;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.03);
+}
+.wheel:focus-visible { outline: none; border-color: #c3c9d6; box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.07); }
+.wheel::before,
+.wheel::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 42px;
+  z-index: 3;
+  pointer-events: none;
+}
+.wheel::before { top: 0; background: linear-gradient(#fff 12%, rgba(255, 255, 255, 0)); }
+.wheel::after { bottom: 0; background: linear-gradient(rgba(255, 255, 255, 0), #fff 88%); }
+.wheel-band {
+  position: absolute;
+  left: 4px;
+  right: 4px;
+  top: 42px;
+  height: 42px;
+  z-index: 1;
+  border-radius: 10px;
+  background: #f2f4f8;
+  pointer-events: none;
+}
+.wheel-scroll {
+  position: relative;
+  z-index: 2;
+  height: 100%;
+  overflow-y: auto;
+  scroll-snap-type: y mandatory;
+  overscroll-behavior: contain;
+  padding: 42px 0;
+  scrollbar-width: none;
+}
+.wheel-scroll::-webkit-scrollbar { display: none; }
+.wheel-item {
+  width: 100%;
+  height: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #9aa1ad;
+  font-family: inherit;
+  font-size: calc(14px * var(--fs));
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  scroll-snap-align: center;
+  scroll-snap-stop: always;
+  transition: color 0.12s;
+}
+.wheel-item:hover { color: #4d5565; }
+.wheel-item.is-active { color: #16191f; font-weight: 700; }
+
 /* 设置 → Agent：多 MCP 密钥 */
 .mcp-create {
   display: flex;
@@ -2649,6 +2745,76 @@ input, select, textarea { font-family: inherit; }
   .tag-pick-item .tp-count { display: none; }
   .tag-pick-item .tp-del { opacity: 1; pointer-events: auto; }
 }
+/* ---------- WebDAV 备份目录选择弹窗 ---------- */
+.modal-card.dirpicker-card { width: min(560px, 100%); max-height: min(78vh, 640px); }
+.modal-card.dirpicker-card .modal-body.dirpicker-body {
+  padding: 14px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  overflow: hidden;
+}
+.dirpicker-bar { display: flex; align-items: center; gap: 10px; }
+.dirpicker-crumb {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  display: flex;
+  align-items: center;
+  padding: 0 10px;
+  border: 1px solid #eef0f4;
+  border-radius: 9px;
+  background: var(--soft-2);
+  color: #5d6575;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: calc(11px * var(--fs));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.dirpicker-list {
+  flex: 1;
+  min-height: 160px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px;
+}
+.dirpicker-row { display: flex; align-items: center; gap: 6px; }
+.dirpicker-open {
+  flex: 1;
+  min-width: 0;
+  height: 38px;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px;
+  border: 1px solid #e9ecf2;
+  border-radius: 10px;
+  background: #fff;
+  color: #2f3542;
+  font-family: inherit;
+  font-size: calc(12px * var(--fs));
+  text-align: left;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.dirpicker-open:hover { border-color: #d4dae5; background: var(--soft); }
+.dirpicker-ico { width: 16px; height: 16px; flex: 0 0 16px; display: grid; place-items: center; color: #667085; }
+.dirpicker-ico svg { width: 16px; height: 16px; }
+.dirpicker-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+.dirpicker-arrow { color: #b6bcc7; font-size: calc(15px * var(--fs)); line-height: 1; }
+.dirpicker-pick { flex: 0 0 auto; height: 30px; }
+.dirpicker-empty {
+  padding: 28px 10px;
+  text-align: center;
+  font-size: calc(11.5px * var(--fs));
+  color: var(--muted-2);
+  line-height: 1.6;
+}
+.dirpicker-empty.is-err { color: var(--danger); }
+
 /* ---------- 顶栏「标签」多选筛选弹窗：与正文编辑标签弹窗同尺寸，选中态按标签色相加深 ---------- */
 .modal-card.filter-tag-card { width: min(1120px, 100%); height: min(86vh, 1080px); max-height: 92vh; }
 .modal-card.filter-tag-card .modal-body.filter-tag-body {

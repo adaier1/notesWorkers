@@ -91,6 +91,7 @@ const state = {
   editNav: false,
   route: 'list',   // list | detail | edit
   settingsTab: 'basic', // basic | agent | backup
+  backupHour: 3,   // 备份时间滚轮当前值（切回备份分页时据此重新滚到正确位置）
   mcpKeys: [],     // 设置 → Agent：多 MCP 密钥列表
   currentId: null,
   note: null,      // 详情页用：按需拉回来的完整笔记（含正文与关联）
@@ -3018,6 +3019,8 @@ const SETTINGS_TABS = ['basic', 'agent', 'backup'];
 function setSettingsTab(name) {
   const tab = SETTINGS_TABS.includes(name) ? name : 'basic';
   state.settingsTab = tab;
+  /* 先记下滚轮目标值：面板从隐藏变可见时浏览器可能触发一次 scrollTop=0 的 scroll 事件 */
+  const backupHour = state.backupHour ?? 3;
   const nav = $('#settingsTabs');
   if (nav) {
     nav.querySelectorAll('[data-stab]').forEach((btn) => {
@@ -3029,6 +3032,10 @@ function setSettingsTab(name) {
   document.querySelectorAll('.settings-panel[data-spanel]').forEach((el) => {
     el.hidden = el.dataset.spanel !== tab;
   });
+  // 面板隐藏时无法设置 scrollTop，切到备份分页后再把时间滚轮滚到当前值
+  if (tab === 'backup') {
+    requestAnimationFrame(() => setHourWheel(backupHour, false));
+  }
 }
 
 /* 导出：走后端 /api/backup/export（全表备份，含正文 / 标签 / 关联） */
@@ -3149,23 +3156,147 @@ function tzLabel(off) {
   return `UTC${sign}${hh}:${mm}${name ? ` · ${name}` : ''}`;
 }
 
+/* WebDAV 地址自动补全：路径里没有 dav 就补 /dav/（和 src/backup.js 的 normalizeWebdavUrl 保持一致） */
+function normalizeWebdavUrlInput(raw) {
+  const s = String(raw || '').trim();
+  if (!s || !/^https?:\/\//i.test(s)) return s;
+  try {
+    const u = new URL(s);
+    if (!/dav/i.test(u.pathname)) {
+      u.pathname = `${u.pathname.replace(/\/+$/, '')}/dav/`.replace(/\/{2,}/g, '/');
+    } else if (!u.pathname.endsWith('/')) {
+      u.pathname += '/';
+    }
+    return u.href;
+  } catch {
+    return s;
+  }
+}
+
+function autoCompleteWebdavUrl(showToast = true) {
+  const input = $('#bkUrl');
+  if (!input) return;
+  const raw = input.value.trim();
+  if (!raw) return;
+  const fixed = normalizeWebdavUrlInput(raw);
+  if (fixed !== input.value) {
+    input.value = fixed;
+    if (showToast) toast('已自动补全 WebDAV 地址');
+  }
+}
+
+/* 分段胶囊控件（备份频率 / 星期几 / 清理旧备份）：沿用首页排序 Tab 的白底胶囊样式 */
+function segValue(id) {
+  const box = $(id);
+  const on = box?.querySelector('.sort-btn.is-active');
+  return on ? on.dataset.value : '';
+}
+
+function setSegValue(id, value) {
+  const box = $(id);
+  if (!box) return;
+  const btns = [...box.querySelectorAll('[data-value]')];
+  let matched = false;
+  btns.forEach((btn) => {
+    const on = btn.dataset.value === String(value);
+    if (on) matched = true;
+    btn.classList.toggle('is-active', on);
+    btn.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+  if (!matched && btns[0]) {
+    btns[0].classList.add('is-active');
+    btns[0].setAttribute('aria-selected', 'true');
+  }
+}
+
+/* 备份时间滚轮：24 行整点，上下滚动 / 鼠标滚轮 / 键盘上下键 / 点击选择 */
+const WHEEL_ITEM_H = 42;
+let hourWheelReady = false;
+
+function highlightHourWheel(h) {
+  const hour = Math.min(23, Math.max(0, Math.round(Number(h) || 0)));
+  state.backupHour = hour;
+  const hidden = $('#bkHour');
+  if (hidden) hidden.value = String(hour);
+  const scroll = $('#bkHourScroll');
+  if (!scroll) return;
+  scroll.querySelectorAll('.wheel-item').forEach((el) => {
+    const on = Number(el.dataset.hour) === hour;
+    el.classList.toggle('is-active', on);
+    el.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
+}
+
+function setHourWheel(hour, smooth = false) {
+  const h = Math.min(23, Math.max(0, Math.round(Number(hour) || 0)));
+  highlightHourWheel(h);
+  const scroll = $('#bkHourScroll');
+  if (!scroll) return;
+  const top = h * WHEEL_ITEM_H;
+  if (Math.abs(scroll.scrollTop - top) > 1) {
+    scroll.scrollTo({ top, behavior: smooth ? 'smooth' : 'auto' });
+  }
+}
+
 /* 24 个小时选项，加载时铺一次 */
 function fillBackupHours() {
-  const sel = $('#bkHour');
-  if (!sel || sel.options.length) return;
-  for (let h = 0; h < 24; h += 1) {
-    const opt = document.createElement('option');
-    opt.value = String(h);
-    opt.textContent = `${String(h).padStart(2, '0')}:00`;
-    sel.appendChild(opt);
-  }
-  sel.value = '3';
+  const scroll = $('#bkHourScroll');
+  if (!scroll || hourWheelReady) return;
+  hourWheelReady = true;
+  scroll.innerHTML = Array.from(
+    { length: 24 },
+    (_, h) =>
+      `<button type="button" class="wheel-item" data-hour="${h}" role="option" aria-selected="false">${String(h).padStart(2, '0')}:00</button>`,
+  ).join('');
+  const curVal = Number($('#bkHour')?.value);
+  const cur = Number.isFinite(curVal) ? Math.min(23, Math.max(0, curVal)) : 3;
+  highlightHourWheel(cur);
+  scroll.scrollTop = cur * WHEEL_ITEM_H;
+
+  scroll.addEventListener('click', (e) => {
+    const item = e.target.closest('.wheel-item');
+    if (item) setHourWheel(Number(item.dataset.hour), true);
+  });
+  scroll.addEventListener(
+    'scroll',
+    () => {
+      const h = Math.min(23, Math.max(0, Math.round(scroll.scrollTop / WHEEL_ITEM_H)));
+      highlightHourWheel(h);
+    },
+    { passive: true },
+  );
+  // 鼠标滚轮一次走一格；触屏 / 触控板仍可上下滑动，CSS scroll-snap 会吸附到整格
+  let wheelAcc = 0;
+  let wheelLock = 0;
+  scroll.addEventListener(
+    'wheel',
+    (e) => {
+      e.preventDefault();
+      const now = Date.now();
+      wheelAcc += e.deltaY;
+      if (now < wheelLock || Math.abs(wheelAcc) < 24) return;
+      const dir = wheelAcc > 0 ? 1 : -1;
+      wheelAcc = 0;
+      wheelLock = now + 70;
+      const curHour = Number($('#bkHour')?.value) || 0;
+      const next = Math.min(23, Math.max(0, curHour + dir));
+      if (next !== curHour) setHourWheel(next, true);
+    },
+    { passive: false },
+  );
+  $('#bkHourWheel')?.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+    e.preventDefault();
+    const curHour = Number($('#bkHour')?.value) || 0;
+    const next = Math.min(23, Math.max(0, curHour + (e.key === 'ArrowDown' ? 1 : -1)));
+    setHourWheel(next, true);
+  });
 }
 
 function syncBackupWeekdayRow() {
   const row = $('#bkWeekdayRow');
-  const freq = $('#bkFreq');
-  if (row && freq) row.hidden = freq.value !== 'weekly';
+  const freq = segValue('#bkFreq');
+  if (row && freq) row.hidden = freq !== 'weekly';
 }
 
 function backupFormBody() {
@@ -3174,10 +3305,10 @@ function backupFormBody() {
     url: $('#bkUrl').value.trim(),
     user: $('#bkUser').value.trim(),
     dir: $('#bkDir').value.trim(),
-    freq: $('#bkFreq').value,
+    freq: segValue('#bkFreq') || 'daily',
     hour: Number($('#bkHour').value) || 0,
-    weekday: Number($('#bkWeekday').value) || 0,
-    keepDays: Number($('#bkKeep').value) || 0,
+    weekday: Number(segValue('#bkWeekday')) || 0,
+    keepDays: Number(segValue('#bkKeep')) || 0,
     tzOffset: tzOffsetMinutes(),
   };
   const pass = $('#bkPass').value;
@@ -3212,10 +3343,10 @@ async function loadBackupConfig() {
     $('#bkUrl').value = cfg.url || '';
     $('#bkUser').value = cfg.user || '';
     $('#bkDir').value = cfg.dir || 'notes';
-    $('#bkFreq').value = cfg.freq === 'weekly' ? 'weekly' : 'daily';
-    $('#bkHour').value = String(typeof cfg.hour === 'number' ? cfg.hour : 3);
-    $('#bkWeekday').value = String(typeof cfg.weekday === 'number' ? cfg.weekday : 1);
-    $('#bkKeep').value = String(typeof cfg.keep === 'number' ? cfg.keep : 30);
+    setSegValue('#bkFreq', cfg.freq === 'weekly' ? 'weekly' : 'daily');
+    setHourWheel(typeof cfg.hour === 'number' ? cfg.hour : 3, false);
+    setSegValue('#bkWeekday', String(typeof cfg.weekday === 'number' ? cfg.weekday : 1));
+    setSegValue('#bkKeep', String(typeof cfg.keep === 'number' ? cfg.keep : 30));
     $('#bkTz').value = tzLabel(tzOffsetMinutes());
     $('#bkPass').value = '';
     $('#bkPass').placeholder = cfg.has_pass ? '已保存的密码（留空不改）' : '还没设置密码';
@@ -3229,6 +3360,8 @@ async function loadBackupConfig() {
 async function pushBackupConfig() {
   const res = await api('/backup/webdav', { method: 'POST', body: backupFormBody() });
   if (res.config) {
+    if (res.config.url) $('#bkUrl').value = res.config.url;
+    if (res.config.dir) $('#bkDir').value = res.config.dir;
     $('#bkPass').value = '';
     $('#bkPass').placeholder = res.config.has_pass ? '已保存的密码（留空不改）' : '还没设置密码';
   }
@@ -3298,6 +3431,129 @@ async function runBackupNow() {
       btn.textContent = '立即备份';
     }
   }
+}
+
+/* ---------------------- WebDAV 备份目录选择弹窗 ---------------------- */
+let dirPickerPath = '';
+
+function dirPickerClose() {
+  const m = $('#dirPickerModal');
+  if (m) m.hidden = true;
+  const stillOpen = [...document.querySelectorAll('.modal')].some((el) => !el.hidden);
+  if (!stillOpen) document.body.classList.remove('modal-open');
+}
+
+function dirPickerRender(res) {
+  const dirs = Array.isArray(res.dirs) ? res.dirs : [];
+  const cur = String(res.path || '').replace(/^\/+|\/+$/g, '');
+  dirPickerPath = cur;
+  const list = $('#dirPickerList');
+  const crumb = $('#dirPickerCrumb');
+  const hint = $('#dirPickerHint');
+  const upBtn = $('#dirPickerUp');
+  const chooseBtn = $('#dirPickerChoose');
+  if (crumb) crumb.textContent = '/' + cur;
+  if (upBtn) upBtn.disabled = !cur;
+  if (chooseBtn) chooseBtn.disabled = false;
+  if (hint) hint.textContent = `当前：/${cur}${dirs.length ? ` · ${dirs.length} 个子文件夹` : ''}`;
+  if (!list) return;
+  list.innerHTML = dirs.length
+    ? dirs
+        .map(
+          (d) => `<div class="dirpicker-row">
+            <button type="button" class="dirpicker-open" data-dir-open="${esc(d.path)}" title="打开文件夹「${esc(d.name)}」">
+              <span class="dirpicker-ico">${ICONS.folder}</span>
+              <span class="dirpicker-name">${esc(d.name)}</span>
+              <span class="dirpicker-arrow" aria-hidden="true">›</span>
+            </button>
+            <button type="button" class="btn-ghost sm dirpicker-pick" data-dir-choose="${esc(d.path)}">选择</button>
+          </div>`,
+        )
+        .join('')
+    : `<div class="dirpicker-empty">${cur ? '这个目录下没有子文件夹，可以直接选当前目录' : '这里没有子文件夹，可以直接选当前目录'}</div>`;
+}
+
+async function dirPickerLoad(path) {
+  dirPickerPath = String(path || '').replace(/^\/+|\/+$/g, '');
+  const list = $('#dirPickerList');
+  const crumb = $('#dirPickerCrumb');
+  const hint = $('#dirPickerHint');
+  const upBtn = $('#dirPickerUp');
+  const chooseBtn = $('#dirPickerChoose');
+  if (crumb) crumb.textContent = '/' + dirPickerPath;
+  if (hint) hint.textContent = `当前：/${dirPickerPath}`;
+  if (upBtn) upBtn.disabled = !dirPickerPath;
+  if (chooseBtn) chooseBtn.disabled = true;
+  if (list) list.innerHTML = '<div class="dirpicker-empty">正在读取目录…</div>';
+  try {
+    const res = await api('/backup/webdav/list', {
+      method: 'POST',
+      body: {
+        url: $('#bkUrl').value.trim(),
+        user: $('#bkUser').value.trim(),
+        pass: $('#bkPass').value,
+        dir: dirPickerPath,
+      },
+    });
+    dirPickerRender(res);
+    return true;
+  } catch (e) {
+    if (e.message === 'unauthorized') {
+      dirPickerClose();
+      return false;
+    }
+    if (crumb) crumb.textContent = '/' + dirPickerPath;
+    if (hint) hint.textContent = `当前：/${dirPickerPath}`;
+    if (list) list.innerHTML = `<div class="dirpicker-empty is-err">${esc(e.message || '读取目录失败')}</div>`;
+    if (chooseBtn) chooseBtn.disabled = true;
+    return false;
+  }
+}
+
+function openDirPicker() {
+  autoCompleteWebdavUrl(false);
+  const url = $('#bkUrl').value.trim();
+  const user = $('#bkUser').value.trim();
+  if (!url) {
+    toast('先填写 WebDAV 地址', true);
+    $('#bkUrl').focus();
+    return;
+  }
+  if (!/^https?:\/\//i.test(url)) {
+    toast('WebDAV 地址要以 http:// 或 https:// 开头', true);
+    $('#bkUrl').focus();
+    return;
+  }
+  if (!user) {
+    toast('先填写 WebDAV 账号', true);
+    $('#bkUser').focus();
+    return;
+  }
+  const modal = $('#dirPickerModal');
+  if (!modal) return;
+  modal.hidden = false;
+  document.body.classList.add('modal-open');
+  const initial = ($('#bkDir').value || '').trim().replace(/^\/+|\/+$/g, '');
+  (async () => {
+    const ok = await dirPickerLoad(initial);
+    // 当前目录不存在（如默认 notes 还没建）时回到根目录，方便重新选
+    if (!ok && initial) await dirPickerLoad('');
+  })();
+  setTimeout(() => modal.querySelector('.modal-card')?.focus(), 40);
+}
+
+function dirPickerParent() {
+  const parts = dirPickerPath.split('/').filter(Boolean);
+  parts.pop();
+  dirPickerLoad(parts.join('/'));
+}
+
+function chooseDirPath(path) {
+  const p = String(path || '').replace(/^\/+|\/+$/g, '');
+  const input = $('#bkDir');
+  if (input) input.value = p;
+  dirPickerClose();
+  toast(p ? `已选择备份目录：${p}` : '已选择 WebDAV 根目录');
 }
 
 async function openSettings() {
@@ -3840,7 +4096,35 @@ function bindEvents() {
   $('#bkSave').addEventListener('click', saveBackupConfig);
   $('#bkTest').addEventListener('click', testBackupConnection);
   $('#bkRun').addEventListener('click', runBackupNow);
-  $('#bkFreq').addEventListener('change', syncBackupWeekdayRow);
+  $('#bkUrl')?.addEventListener('blur', () => autoCompleteWebdavUrl(true));
+  $('#bkDirPick')?.addEventListener('click', openDirPicker);
+  $$('.seg-tabs').forEach((box) => {
+    box.addEventListener('click', (e) => {
+      const btn = e.target.closest('[data-value]');
+      if (!btn) return;
+      setSegValue('#' + box.id, btn.dataset.value);
+      if (box.id === 'bkFreq') syncBackupWeekdayRow();
+    });
+  });
+  const dirPickerModal = $('#dirPickerModal');
+  if (dirPickerModal) {
+    dirPickerModal.addEventListener('click', (e) => {
+      if (e.target.closest('[data-dirpicker-close]')) {
+        dirPickerClose();
+        return;
+      }
+      const open = e.target.closest('[data-dir-open]');
+      if (open) {
+        dirPickerLoad(open.dataset.dirOpen);
+        return;
+      }
+      const choose = e.target.closest('[data-dir-choose]');
+      if (choose) chooseDirPath(choose.dataset.dirChoose);
+    });
+    $('#dirPickerUp')?.addEventListener('click', dirPickerParent);
+    $('#dirPickerRefresh')?.addEventListener('click', () => dirPickerLoad(dirPickerPath));
+    $('#dirPickerChoose')?.addEventListener('click', () => chooseDirPath(dirPickerPath));
+  }
 
   // 新建（直接进入编辑页）
   $('#newNoteBtn').addEventListener('click', () => newNote());
@@ -3994,6 +4278,10 @@ function bindEvents() {
       return;
     }
     if (e.key === 'Escape') {
+      if ($('#dirPickerModal') && !$('#dirPickerModal').hidden) {
+        dirPickerClose();
+        return;
+      }
       if ($('#tagFilterModal') && !$('#tagFilterModal').hidden) {
         closeTagFilterModal();
         return;

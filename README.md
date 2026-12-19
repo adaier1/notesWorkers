@@ -188,10 +188,10 @@ NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts
 
 | 配置 | 说明 |
 | --- | --- |
-| 地址 / 账号 / 密码 | 密码只存服务端，接口只回「是否已设置」；页面留空表示沿用已保存的密码 |
-| 目录 | 相对地址，默认 `notes`；不存在会逐级 `MKCOL` 创建 |
-| 频率 + 时间 | 每天或每周（可选星期几）+ 几点（0–23），按浏览器时区换算后存成 `UTC 偏移` |
-| 清理旧备份 | 保留 7 / 30 / 90 天或永久；每次上传成功后用 `PROPFIND` 列目录，只删本站 `notes-backup-*.json` 中超期的文件 |
+| 地址 / 账号 / 密码 | 地址路径里没有 `dav` 会自动补 `/dav/`（如 `http://host:5244/` → `http://host:5244/dav/`）；密码只存服务端，接口只回「是否已设置」，页面留空表示沿用已保存的密码 |
+| 目录 | 可手动输入，也可点右侧文件夹图标弹窗浏览账号下的目录并选择（支持进入子目录、返回上级、直接选当前目录）；不存在会逐级 `MKCOL` 创建 |
+| 频率 + 时间 | 每天或每周（星期几点选胶囊 Tab）+ 滚轮上下滑动选择整点时间（0–23，支持鼠标滚轮 / 触摸滑动 / 点击 / 方向键），按浏览器时区换算后存成 `UTC 偏移` |
+| 清理旧备份 | 胶囊 Tab 选择保留 7 / 30 / 90 天或永久；每次上传成功后用 `PROPFIND` 列目录，只删本站 `notes-backup-*.json` 中超期的文件 |
 
 - 调度靠 `wrangler.jsonc` 里每小时一次 cron（`:07`），**是否到点由应用层判断**：过了设定小时就补跑、当天成功过就跳过、失败会在下一个整点重试。改时间/频率不需要重新部署，但**首次启用 cron 触发器需要重新部署一次**。
 - 手动入口：设置页的「测试连接」（上传测试文件后立即删除）、「立即备份」；也提供了 `POST /api/backup/webdav/prune` 手动清理。
@@ -341,8 +341,9 @@ POST   /api/admin/dedupe       清理重复关联 / 悬挂记录
 GET    /api/backup/export      全量表备份，下载 notes-backup-<时间戳>.json
 POST   /api/backup/import      { backup: <导出的 JSON> } 覆盖式恢复（重建 FTS）
 GET    /api/backup/webdav      当前 WebDAV 配置 + 最近一次备份结果（密码脱敏）
-POST   /api/backup/webdav      保存配置（只传要改的字段；缺省沿用）
+POST   /api/backup/webdav      保存配置（只传要改的字段；缺省沿用；地址自动补全 /dav/）
 POST   /api/backup/webdav/test 用当前配置试传一个测试文件
+POST   /api/backup/webdav/list 用当前表单的地址/账号/密码列出 WebDAV 子文件夹（目录选择弹窗用）
 POST   /api/backup/webdav/run  立刻备份一次（含按保留天数清理）
 POST   /api/backup/webdav/prune 只清理过期备份
 ```
