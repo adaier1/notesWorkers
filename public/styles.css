@@ -2138,6 +2138,12 @@ input, select, textarea { font-family: inherit; }
   margin: 0 0 16px;
   background: var(--soft);
 }
+/* 设置页是白底：浅灰底槽 + 白色选中块，避免选中态和底槽同色看不出来 */
+.settings-tabs .sort-btn.is-active {
+  background: #fff;
+  color: #16191f;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.08);
+}
 .settings-panel[hidden] { display: none; }
 
 /* 字号：分段胶囊（与设置页 Tab 同一套观感：浅灰底槽 + 白色选中块） */
