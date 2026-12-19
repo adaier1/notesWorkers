@@ -48,6 +48,10 @@ const ICON_BACK = svg('<path d="m14 6-6 6 6 6"/>');
 const ICON_EXT =
   '<svg class="ext-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M13 5h6v6M19 5l-7 7M18 14v4a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4"/></svg>';
 const ICON_PIN = svg('<path d="M9 4h6l-1.2 5.2 3.2 3.3H7l3.2-3.3L9 4Z"/><path d="M12 12.5V20"/>');
+const ICON_STAR = svg('<path d="m12 3.8 2.55 5.17 5.7.83-4.12 4.02.97 5.68L12 16.82 6.9 19.5l.97-5.68L3.75 9.8l5.7-.83L12 3.8Z"/>');
+const ICON_DOTS =
+  '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5.5" cy="12" r="1.45"/><circle cx="12" cy="12" r="1.45"/><circle cx="18.5" cy="12" r="1.45"/></svg>';
+const ICON_CLOCK = svg('<circle cx="12" cy="12" r="8.2"/><path d="M12 7.4V12l3.1 1.9"/>');
 
 const ARROW_UP = svg('<path d="m6 14 6-6 6 6"/>');
 const ARROW_DOWN = svg('<path d="m6 10 6 6 6-6"/>');
@@ -65,10 +69,9 @@ const KIND_LABEL = { doc: '文档', code: '代码', idea: '灵感', todo: '待�
 const STATUS_LABEL = { active: '正式', draft: '草稿', archived: '归档' };
 
 const SORTS = [
-  ['mix', '综合'],
   ['updated', '最近更新'],
   ['words', '字数最多'],
-  ['title', '标题'],
+  ['title', '标题排序'],
 ];
 
 const VIEW_LABEL = { triple: '三平铺', grid: '网格', list: '列表' };
@@ -80,8 +83,8 @@ const state = {
   tags: [],
   notes: [],
   relationTypes: [],
-  view: localStorage.getItem('notes.view') || 'triple',
-  sort: 'mix',
+  view: localStorage.getItem('notes.view') || 'grid',
+  sort: 'updated',
   nav: { type: 'all', id: null },
   q: '',
   editNav: false,
@@ -203,6 +206,14 @@ function showApp() {
   $('#appView').hidden = false;
 }
 
+async function doLogout() {
+  await api('/logout', { method: 'POST' }).catch(() => {});
+  state.route = 'list';
+  state.currentId = null;
+  state.draft = null;
+  showLogin();
+}
+
 /* -------------------------------- 数据加载 ------------------------------- */
 /* lastLoadAt：最近一次成功拉到数据的时刻，用于「回到页面时补拉」判断 */
 let lastLoadAt = 0;
@@ -290,7 +301,23 @@ function currentLabel() {
   if (nav.type === 'cat') return catById(nav.id)?.name || '分类';
   if (nav.type === 'tag') return `#${tagById(nav.id)?.name || '标签'}`;
   if (nav.type === 'uncat') return '未分类';
+  if (nav.type === 'pinned') return '收藏笔记';
   return '全部笔记';
+}
+
+function currentSubtitle() {
+  const nav = state.nav;
+  if (nav.type === 'cat') {
+    const name = catById(nav.id)?.name;
+    return name ? `分类「${name}」里的笔记，随时翻看与整理` : '这个分类下的笔记';
+  }
+  if (nav.type === 'tag') {
+    const name = tagById(nav.id)?.name;
+    return name ? `带有 #${name} 标签的笔记` : '这个标签下的笔记';
+  }
+  if (nav.type === 'uncat') return '还没有归入分类的笔记都在这里';
+  if (nav.type === 'pinned') return '收藏（置顶）的笔记，方便随时快速翻看';
+  return '浏览、整理和搜索你的笔记';
 }
 
 function renderHead() {
@@ -298,6 +325,8 @@ function renderHead() {
   const note = state.route === 'detail' ? noteById(state.currentId) : null;
 
   $('#pageTitle').textContent = label;
+  const sub = $('#pageSubtitle');
+  if (sub) sub.textContent = currentSubtitle();
 
   let crumb = label;
   if (state.route === 'settings') crumb = '设置';
@@ -309,7 +338,7 @@ function renderHead() {
   $('#settingsBtn').classList.toggle('is-active', state.route === 'settings');
 }
 
-/* 列表页顶部的四格统计胶囊：一整块白卡，中间用发丝线分栏 */
+/* 列表页顶部的四格统计卡：白卡分栏，每格右上角一个浅蓝图标 */
 function renderStatStrip() {
   const box = $('#statStrip');
   if (!box) return;
@@ -319,16 +348,25 @@ function renderStatStrip() {
     return !Number.isNaN(t) && t >= weekAgo;
   }).length;
   const words = state.notes.reduce((sum, n) => sum + (n.word_count || 0), 0);
+  const ico = {
+    week: ICONS.calendar,
+    total: ICONS.file,
+    dirs: ICONS.folder,
+    words: svg('<path d="M6.5 6.5h11M12 6.5v11M9.2 17.5h5.6"/>'),
+  };
   const cells = [
-    ['近 7 天新增', fmtNum(week), '按创建时间'],
-    ['笔记总数', fmtNum(state.notes.length), '含草稿与归档'],
-    ['分类 · 标签', `${state.categories.length} · ${state.tags.length}`, '导航里可增删'],
-    ['合计字数', fmtNum(words), '按正文统计'],
+    ['近 7 天新增', fmtNum(week), '按创建时间', ico.week],
+    ['笔记总数', fmtNum(state.notes.length), '含所有文件夹', ico.total],
+    ['文件夹 / 标签', `${state.categories.length} / ${state.tags.length}`, '仅统计有效分类', ico.dirs],
+    ['合计字数', fmtNum(words), '累计笔记正文', ico.words],
   ];
   box.innerHTML = cells
     .map(
-      ([label, value, note]) => `<div class="stat-cell">
-        <span class="stat-label">${label}</span>
+      ([label, value, note, icon]) => `<div class="stat-cell">
+        <div class="stat-top">
+          <span class="stat-label">${label}</span>
+          <span class="stat-ico" aria-hidden="true">${icon}</span>
+        </div>
         <b class="stat-value">${value}</b>
         <span class="stat-note">${note}</span>
       </div>`,
@@ -337,39 +375,104 @@ function renderStatStrip() {
 }
 
 /* --------------------------------- 导航 ---------------------------------- */
-/* editing = true 时输出可编辑的弹框内容，false 时输出侧边栏只读导航 */
+function navPrimaryRow({ type, label, count, icon, active }) {
+  return `<button type="button" class="nav-primary-item ${active ? 'is-active' : ''}" data-nav="${type}">
+    <span class="nav-ico">${ICONS[icon] || ICONS.file}</span>
+    <span class="nav-label">${esc(label)}</span>
+    <span class="nav-count">${count}</span>
+  </button>`;
+}
+
+function navFolderRow({ type, id, label, count, icon, active }) {
+  return `<button type="button" class="nav-folder ${active ? 'is-active' : ''}" data-nav="${type}"${
+    id ? ` data-id="${id}"` : ''
+  }>
+    <span class="nav-ico">${ICONS[icon] || ICONS.folder}</span>
+    <span class="nav-label">${esc(label)}</span>
+    <span class="nav-count">${count}</span>
+  </button>`;
+}
+
+/* editing = true 时输出可编辑的弹框内容（逐行排序 / 改名 / 换图标 / 删除），false 时输出侧边栏只读导航 */
 function navHTML(editing) {
   const total = state.notes.length;
+  const pinned = state.notes.filter((n) => n.pinned).length;
   const uncat = state.notes.filter((n) => !catIdsOf(n).length).length;
-  let html = '';
-  let virtualDone = false;
 
+  if (!editing) {
+    let html = `<div class="nav-primary">
+      ${navPrimaryRow({ type: 'all', label: '全部笔记', count: total, icon: 'file', active: state.nav.type === 'all' })}
+      ${navPrimaryRow({ type: 'pinned', label: '收藏笔记', count: pinned, icon: 'star', active: state.nav.type === 'pinned' })}
+    </div>`;
+    let uncatDone = false;
+    state.groups.forEach((g) => {
+      const isTagGroup = g.kind === 'tag';
+      const items = isTagGroup ? state.tags : state.categories.filter((c) => c.group_id === g.id);
+      if (isTagGroup) {
+        html += `<div class="nav-group nav-tags">
+          <div class="nav-group-head">
+            <span class="nav-group-title">${esc(g.name)}</span>
+            <button type="button" class="nav-head-add" data-quick-add="tag" data-group="${g.id}" title="新建标签" aria-label="新建标签">${ICON_PLUS}</button>
+          </div>
+          <div class="nav-tag-grid">${
+            items.length
+              ? items
+                  .map((t) =>
+                    navTagRow(t, state.notes.filter((n) => (n.tags || []).includes(t.id)).length, false),
+                  )
+                  .join('')
+              : '<div class="nav-empty">还没有标签，点右上角 + 新建</div>'
+          }</div>
+        </div>`;
+        return;
+      }
+      const cards = items
+        .map((item) =>
+          navFolderRow({
+            type: 'cat',
+            id: item.id,
+            label: item.name,
+            count: state.notes.filter((n) => catIdsOf(n).includes(item.id)).length,
+            icon: item.icon,
+            active: state.nav.type === 'cat' && state.nav.id === item.id,
+          }),
+        )
+        .join('');
+      html += `<div class="nav-group nav-folders">
+        <div class="nav-group-head">
+          <span class="nav-group-title">${esc(g.name)}</span>
+          <button type="button" class="nav-head-add" data-quick-add="cat" data-group="${g.id}" title="新建分类" aria-label="新建分类">${ICON_PLUS}</button>
+        </div>
+        <div class="nav-folder-grid">${cards}${
+          !uncatDone
+            ? ((uncatDone = true),
+              navFolderRow({
+                type: 'uncat',
+                label: '未分类',
+                count: uncat,
+                icon: 'inbox',
+                active: state.nav.type === 'uncat',
+              }))
+            : ''
+        }</div>
+      </div>`;
+    });
+    return html;
+  }
+
+  /* 编辑态（弹框内） */
+  let html = '';
   state.groups.forEach((g) => {
     const isTagGroup = g.kind === 'tag';
     const items = isTagGroup ? state.tags : state.categories.filter((c) => c.group_id === g.id);
-    /* 非编辑态：分类分组是两列卡片网格，标签分组保持药丸（chip）样式 */
-    html += `<div class="nav-group${editing ? '' : isTagGroup ? ' is-tag-chips' : ' is-pills'}">`;
-
-    if (editing) {
-      html += `<div class="nav-group-head">
-          <input class="nav-group-title-input" data-group-name="${g.id}" value="${esc(g.name)}" />
-          <button class="mini-btn danger" data-group-del="${g.id}" title="删除分组">${ICON_X}</button>
-        </div>`;
-    } else {
-      html += `<div class="nav-group-head"><span class="nav-group-title">${esc(g.name)}</span></div>`;
-    }
-
-    // 第一个分类分组前插入虚拟项（只在侧边栏显示）
-    if (!editing && !isTagGroup && !virtualDone) {
-      virtualDone = true;
-      html += navRow({ type: 'all', label: '全部笔记', count: total, icon: 'grid', active: state.nav.type === 'all' });
-      html += navRow({ type: 'uncat', label: '未分类', count: uncat, icon: 'inbox', active: state.nav.type === 'uncat' });
-    }
-
-    if (editing && !items.length) {
+    html += `<div class="nav-group">`;
+    html += `<div class="nav-group-head">
+        <input class="nav-group-title-input" data-group-name="${g.id}" value="${esc(g.name)}" />
+        <button class="mini-btn danger" data-group-del="${g.id}" title="删除分组">${ICON_X}</button>
+      </div>`;
+    if (!items.length) {
       html += `<div class="nav-empty">还没有${isTagGroup ? '标签' : '分类'}</div>`;
     }
-
     items.forEach((item) => {
       const count = isTagGroup
         ? state.notes.filter((n) => (n.tags || []).includes(item.id)).length
@@ -384,24 +487,15 @@ function navHTML(editing) {
           count,
           icon: item.icon,
           hue: ICON_HUE[item.icon] ?? 262,
-          active: state.nav.type === 'cat' && state.nav.id === item.id,
+          active: false,
           editable: editing,
         });
       }
     });
-
-    if (editing) {
-      html += `<button class="nav-add" data-add="${isTagGroup ? 'tag' : 'cat'}" data-group="${g.id}">＋ 新增${isTagGroup ? '标签' : '分类'}</button>`;
-    } else if (!items.length && (isTagGroup || virtualDone)) {
-      html += `<div class="nav-empty">还没有${isTagGroup ? '标签' : '分类'}，点「编辑导航」添加</div>`;
-    }
+    html += `<button class="nav-add" data-add="${isTagGroup ? 'tag' : 'cat'}" data-group="${g.id}">＋ 新增${isTagGroup ? '标签' : '分类'}</button>`;
     html += '</div>';
   });
-
-  if (editing) {
-    html += '<button class="nav-add nav-add-group" data-add="group">＋ 新增分组</button>';
-  }
-
+  html += '<button class="nav-add nav-add-group" data-add="group">＋ 新增分组</button>';
   return html;
 }
 
@@ -596,8 +690,8 @@ function navTagRow(tag, count, editing) {
     </div>`;
   }
   const active = state.nav.type === 'tag' && state.nav.id === tag.id;
-  return `<button class="nav-item nav-pill ${active ? 'is-active' : ''}" data-nav="tag" data-id="${tag.id}">
-    <span class="nav-dot" style="--hue:${tag.hue}"></span>
+  return `<button type="button" class="nav-tag ${active ? 'is-active' : ''}" style="--hue:${tag.hue}" data-nav="tag" data-id="${tag.id}">
+    <span class="nav-dot"></span>
     <span class="nav-label">${esc(tag.name)}</span>
     <span class="nav-count">${count}</span>
   </button>`;
@@ -605,9 +699,12 @@ function navTagRow(tag, count, editing) {
 
 /* --------------------------------- 排序 ---------------------------------- */
 function renderSorts() {
+  const clock = svg('<circle cx="12" cy="12" r="8.2"/><path d="M12 7.4V12l3.1 1.9"/>');
   $('#sorts').innerHTML = SORTS.map(
     ([key, label]) =>
-      `<button class="sort-btn ${state.sort === key ? 'is-active' : ''}" data-sort="${key}">${label}</button>`,
+      `<button class="sort-btn ${state.sort === key ? 'is-active' : ''}" data-sort="${key}">${
+        key === 'updated' ? `<span class="sort-ico">${clock}</span>` : ''
+      }${label}</button>`,
   ).join('');
 }
 
@@ -623,6 +720,7 @@ function visibleNotes() {
   if (nav.type === 'cat') list = list.filter((n) => catIdsOf(n).includes(nav.id));
   if (nav.type === 'uncat') list = list.filter((n) => !catIdsOf(n).length);
   if (nav.type === 'tag') list = list.filter((n) => (n.tags || []).includes(nav.id));
+  if (nav.type === 'pinned') list = list.filter((n) => n.pinned);
 
   /* 关键词不再在前端过滤：列表里已经没有正文了，统一交给 /api/search */
 
@@ -650,11 +748,20 @@ function renderGrid() {
   const list = visibleNotes();
   const grid = $('#grid');
   grid.className = `grid view-${state.view}`;
-  $('#resultCount').textContent = `${list.length} 个笔记`;
+  $('#resultCount').textContent = `${list.length} 篇笔记`;
+  setListFoot(list.length ? `已显示全部 ${list.length} 篇笔记` : '');
 
   if (!list.length) {
-    const msg = state.notes.length === 0 ? '笔记库还是空的' : '这个视图下还没有笔记';
-    const tip = '点右上角「新建笔记」，写下第一条。';
+    const msg =
+      state.nav.type === 'pinned'
+        ? '还没有收藏的笔记'
+        : state.notes.length === 0
+          ? '笔记库还是空的'
+          : '这里还没有笔记';
+    const tip =
+      state.nav.type === 'pinned'
+        ? '把鼠标移到笔记卡片上，点右上角的星标就能收藏。'
+        : '点右上角「新建笔记」，写下第一条。';
     grid.innerHTML = `<div class="empty">
       <strong>${msg}</strong>
       <span>${tip}</span>
@@ -663,6 +770,30 @@ function renderGrid() {
   }
 
   grid.innerHTML = list.map(noteCard).join('');
+}
+
+/* 列表底部的一行状态文字（参考图右下方的「已显示全部…」） */
+function setListFoot(text) {
+  const foot = $('#listFoot');
+  if (!foot) return;
+  foot.textContent = text || '';
+  foot.hidden = !text;
+}
+
+/* 卡片右上角星标：收藏 = 置顶，可随时取消；收藏笔记入口在左侧导航 */
+async function togglePin(id) {
+  const n = noteById(id);
+  if (!n) return;
+  const next = !n.pinned;
+  try {
+    await api(`/notes/${id}`, { method: 'PATCH', body: { pinned: next } });
+    n.pinned = next ? 1 : 0;
+    renderNav();
+    renderGrid();
+    toast(next ? '已加入收藏' : '已取消收藏');
+  } catch (e) {
+    if (e.message !== 'unauthorized') toast(e.message || '操作失败', true);
+  }
 }
 
 /* ------------------------------- 服务端搜索 ------------------------------ */
@@ -789,29 +920,30 @@ function searchCard(r) {
   const cats = r.categories || [];
   const tags = r.tags || [];
   const words = r.word_count || 0;
-  const mins = Math.max(1, Math.round(words / 320));
+  const catHtml = cats.length
+    ? cats
+        .slice(0, 2)
+        .map((c) => `<span class="chip-static cat-chip"><span class="chip-ico">${ICONS.folder}</span>${esc(c.name)}</span>`)
+        .join('')
+    : `<span class="chip-static cat-chip"><span class="chip-ico">${ICONS.folder}</span>未分类</span>`;
   return `<article class="note-card search-card" data-note="${r.id}">
     <div class="card-top">
-      <div class="card-heading">
-        <h3 title="${esc(r.title)}">${hl(r.title || '无标题笔记', r.matched)}</h3>
-        <div class="card-chips">
-          ${cats.slice(0, 2).map((c) => `<span class="chip-static">${esc(c.name)}</span>`).join('') || '<span class="chip-static">未分类</span>'}
-          <span class="chip-static kind-${r.kind}">${KIND_LABEL[r.kind] || '文档'}</span>
-          ${r.status === 'archived' ? '<span class="chip-static">已归档</span>' : ''}
-          ${r.pinned ? '<span class="chip-static pinned">置顶</span>' : ''}
-        </div>
+      <h3 title="${esc(r.title)}">${hl(r.title || '无标题笔记', r.matched)}</h3>
+      <div class="card-tools">
+        ${r.pinned ? `<span class="card-star is-on is-static" title="已收藏">${ICON_STAR}</span>` : ''}
+        <span class="card-more" aria-hidden="true">${ICON_DOTS}</span>
       </div>
     </div>
     <p class="card-desc">${hl(r.snippet || r.excerpt || '（空白笔记）', r.matched)}</p>
     <div class="card-tags">
+      ${catHtml}
+      ${r.status === 'draft' ? '<span class="chip-static warn">草稿</span>' : ''}
+      ${r.status === 'archived' ? '<span class="chip-static">已归档</span>' : ''}
       ${tags.map((t) => `<span class="tag-pill" style="--hue:${t.hue}">#${esc(t.name)}</span>`).join('')}
     </div>
     <div class="card-foot">
-      <div class="stats">
-        <div><b>${fmtNum(words)}</b><span>字数</span></div>
-        <div><b>${mins}</b><span>分钟</span></div>
-        <div><b title="${esc(dateFull(r.updated_at))}">${timeShort(r.updated_at)}</b><span>更新</span></div>
-      </div>
+      <span class="card-words">${fmtNum(words)} 字</span>
+      <span class="card-updated">${ICON_CLOCK}<span>${esc(dateCn(r.updated_at || r.created_at))} 更新</span></span>
     </div>
   </article>`;
 }
@@ -824,17 +956,20 @@ function renderSearchResults() {
 
   if (s.loading && !s.results.length) {
     $('#resultCount').textContent = '搜索中…';
+    setListFoot('');
     grid.innerHTML = `<div class="empty"><strong>正在搜索…</strong><span>关键词：${esc(state.q || '—')}</span></div>`;
     return;
   }
 
-  $('#resultCount').textContent = `${s.total} 个结果`;
+  $('#resultCount').textContent = `${s.total} 篇结果`;
 
   if (s.error) {
+    setListFoot('');
     grid.innerHTML = `<div class="empty"><strong>搜索出错了</strong><span>${esc(s.error)}</span></div>`;
     return;
   }
   if (!s.results.length) {
+    setListFoot('');
     grid.innerHTML = `<div class="empty">
       <strong>没有匹配「${esc(state.q || '当前筛选')}」的笔记</strong>
       <span>换个关键词，或点「清空条件」。</span>
@@ -849,50 +984,57 @@ function renderSearchResults() {
           s.loading ? '加载中…' : '加载更多'
         }</button></div>`
       : '');
+  setListFoot(
+    s.hasMore ? `已显示 ${s.results.length} 篇，共 ${s.total} 篇结果` : `已显示全部 ${s.results.length} 篇结果`,
+  );
 }
 
 function catChips(n) {
   const cats = catsOf(n);
-  if (!cats.length) return '<span class="chip-static">未分类</span>';
+  if (!cats.length) {
+    return `<span class="chip-static cat-chip"><span class="chip-ico">${ICONS.folder}</span>未分类</span>`;
+  }
   const shown = cats.slice(0, 2);
   const rest = cats.length - shown.length;
   return (
-    shown.map((c) => `<span class="chip-static">${esc(c.name)}</span>`).join('') +
+    shown
+      .map(
+        (c) =>
+          `<span class="chip-static cat-chip"><span class="chip-ico">${ICONS.folder}</span>${esc(c.name)}</span>`,
+      )
+      .join('') +
     (rest > 0
-      ? `<span class="chip-static" title="${esc(cats.map((c) => c.name).join('、'))}">+${rest}</span>`
+      ? `<span class="chip-static cat-chip" title="${esc(cats.map((c) => c.name).join('、'))}">+${rest}</span>`
       : '')
   );
 }
 
 function noteCard(n) {
-  const cats = catsOf(n);
   const tags = (n.tags || []).map(tagById).filter(Boolean);
   const words = n.word_count || 0;
-  const mins = Math.max(1, Math.round(words / 320));
 
-  return `<article class="note-card" data-note="${n.id}">
+  return `<article class="note-card${n.pinned ? ' is-pinned' : ''}" data-note="${n.id}">
     <div class="card-top">
-      <div class="card-heading">
-        <h3 title="${esc(n.title)}">${esc(n.title || '无标题笔记')}</h3>
-        <div class="card-chips">
-          ${catChips(n)}
-          <span class="chip-static kind-${n.kind}">${KIND_LABEL[n.kind] || '文档'}</span>
-          ${n.status === 'draft' ? '<span class="chip-static warn">草稿</span>' : ''}
-          ${n.status === 'archived' ? '<span class="chip-static">已归档</span>' : ''}
-          ${n.pinned ? '<span class="chip-static pinned">置顶</span>' : ''}
-        </div>
+      <h3 title="${esc(n.title)}">${esc(n.title || '无标题笔记')}</h3>
+      <div class="card-tools">
+        <button type="button" class="card-star${n.pinned ? ' is-on' : ''}" data-pin="${n.id}" title="${
+          n.pinned ? '取消收藏' : '收藏笔记'
+        }" aria-label="${n.pinned ? '取消收藏' : '收藏笔记'}" aria-pressed="${n.pinned ? 'true' : 'false'}">${ICON_STAR}</button>
+        <span class="card-more" aria-hidden="true">${ICON_DOTS}</span>
       </div>
     </div>
     <p class="card-desc">${esc(n.excerpt || '（空白笔记）')}</p>
     <div class="card-tags">
+      ${catChips(n)}
+      ${n.status === 'draft' ? '<span class="chip-static warn">草稿</span>' : ''}
+      ${n.status === 'archived' ? '<span class="chip-static">已归档</span>' : ''}
       ${tags.map((t) => `<span class="tag-pill" style="--hue:${t.hue}">#${esc(t.name)}</span>`).join('')}
     </div>
     <div class="card-foot">
-      <div class="stats">
-        <div><b>${fmtNum(words)}</b><span>字数</span></div>
-        <div><b>${mins}</b><span>分钟</span></div>
-        <div><b title="${esc(dateFull(n.updated_at))}">${timeShort(n.updated_at)}</b><span>更新</span></div>
-      </div>
+      <span class="card-words">${fmtNum(words)} 字</span>
+      <span class="card-updated" title="${esc(dateFull(n.updated_at))}">${ICON_CLOCK}<span>${esc(
+        dateCn(n.updated_at),
+      )} 更新</span></span>
     </div>
   </article>`;
 }
@@ -920,6 +1062,13 @@ function dateShort(iso) {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return '—';
   return `${String(d.getMonth() + 1).padStart(2, '0')}.${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/* 卡片底部的中文日期：12月16日 */
+function dateCn(iso) {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '—';
+  return `${d.getMonth() + 1}月${d.getDate()}日`;
 }
 
 /* 卡片上的「更新」：今天的显示时分（才看得出谁最新），更早的显示月.日 */
@@ -3128,12 +3277,9 @@ function bindEvents() {
     }
   });
 
-  $('#logoutBtn').addEventListener('click', async () => {
-    await api('/logout', { method: 'POST' }).catch(() => {});
-    state.route = 'list';
-    state.currentId = null;
-    state.draft = null;
-    showLogin();
+  // 右上角头像 → 设置页（退出登录在「设置 → 基础 → 会话」里）
+  $('#avatarBtn')?.addEventListener('click', () => {
+    if (state.route !== 'settings') openSettings();
   });
 
   // 面包屑「笔记库」：从详情 / 编辑 / 设置随时回列表
@@ -3149,6 +3295,12 @@ function bindEvents() {
 
   // 导航点击（只读态：切换分类）
   $('#navBody').addEventListener('click', async (e) => {
+    const quickAdd = e.target.closest('[data-quick-add]');
+    if (quickAdd) {
+      e.preventDefault();
+      addItem(quickAdd.dataset.quickAdd, quickAdd.dataset.group);
+      return;
+    }
     const navBtn = e.target.closest('[data-nav]');
     if (!navBtn) return;
     if (!(await leaveEditOk())) return;
@@ -3296,6 +3448,13 @@ function bindEvents() {
   $('#grid').addEventListener('click', (e) => {
     if (e.target.closest('[data-more]')) {
       runSearch({ reset: false, append: true });
+      return;
+    }
+    const pinBtn = e.target.closest('[data-pin]');
+    if (pinBtn) {
+      e.preventDefault();
+      e.stopPropagation();
+      togglePin(pinBtn.dataset.pin);
       return;
     }
     const card = e.target.closest('[data-note]');
@@ -3468,7 +3627,7 @@ function bindEvents() {
   $('#settingsBtn').addEventListener('click', openSettings);
   $('#settingsBack').addEventListener('click', closeSettings);
   $('#saveSettings').addEventListener('click', saveSettings);
-  $('#settingsLogout').addEventListener('click', () => $('#logoutBtn').click());
+  $('#settingsLogout').addEventListener('click', doLogout);
   $('#mcpCreate').addEventListener('click', createMcpKey);
   $('#mcpNewName').addEventListener('keydown', (e) => {
     if (e.key === 'Enter') {

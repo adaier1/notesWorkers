@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <meta name="robots" content="noindex, nofollow" />
-  <title>笔记库 · 私人空间</title>
+  <title>页间笔记库 · 个人工作区</title>
   <link rel="stylesheet" href="/styles.css" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2316181d'/%3E%3Cpath d='M9 10h14M9 16h14M9 22h9' stroke='white' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
 </head>
@@ -13,9 +13,11 @@
   <!-- 登录 -->
   <div class="login-wrap" id="loginView" hidden>
     <form class="login-card" id="loginForm" autocomplete="off">
-      <div class="login-logo">笔</div>
-      <h1>私人笔记库</h1>
-      <p class="login-sub">这个空间只对持有账号的人开放。</p>
+      <div class="login-logo">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5h8l3.5 3.5v13.5h-11.5z"/><path d="M14.5 3.5V7H18M9 11.5h6M9 15h4"/></svg>
+      </div>
+      <h1>页间笔记库</h1>
+      <p class="login-sub">个人工作区 · 只对持有账号的人开放。</p>
       <input type="text" id="loginUser" placeholder="账号" autocomplete="username" value="admin" />
       <input type="password" id="loginPassword" placeholder="密码" autocomplete="current-password" />
       <button type="submit" class="btn-dark btn-block" id="loginBtn">进入</button>
@@ -27,18 +29,26 @@
   <div class="shell" id="appView" hidden>
     <aside class="sidebar">
       <div class="workspace">
-        <div class="ws-avatar">笔</div>
+        <div class="ws-avatar" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M6.5 3.5h7l4 4v13h-11z"/><path d="M13.5 3.5v4h4M9 11.5h5.5M9 15h3.5"/></svg>
+        </div>
         <div class="ws-meta">
-          <strong>笔记库</strong>
-          <span>私人空间</span>
+          <strong>页间笔记库</strong>
+          <span>个人工作区</span>
         </div>
       </div>
 
       <div class="side-scroll" id="navBody"></div>
 
       <div class="side-actions">
-        <button class="btn-dark btn-block" id="editNavBtn">编辑导航</button>
-        <button class="btn-ghost btn-block" id="settingsBtn">设置</button>
+        <button class="btn-dark btn-block side-btn" id="editNavBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="7" height="7" rx="1.8"/><rect x="13" y="4" width="7" height="7" rx="1.8"/><rect x="4" y="13" width="7" height="7" rx="1.8"/><rect x="13" y="13" width="7" height="7" rx="1.8"/></svg>
+          <span>编辑导航</span>
+        </button>
+        <button class="btn-ghost btn-block side-btn" id="settingsBtn">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>
+          <span>笔记库设置</span>
+        </button>
       </div>
     </aside>
 
@@ -53,7 +63,7 @@
         <form class="search" id="searchForm" role="search">
           <label class="search-field" for="search">
             <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="6" /><path d="M13.5 13.5 17 17" /></svg>
-            <input id="search" type="search" placeholder="搜索标题、正文、摘要…" autocomplete="off" />
+            <input id="search" type="search" placeholder="搜索标题、正文或标签…" autocomplete="off" />
             <kbd>⌘K</kbd>
           </label>
           <span class="search-sep" aria-hidden="true"></span>
@@ -61,20 +71,18 @@
         </form>
 
         <div class="top-actions">
-          <button class="icon-btn" id="logoutBtn" title="退出登录">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v9"/><path d="M6.5 6.5a8 8 0 1 0 11 0"/></svg>
-          </button>
-          <div class="avatar">N</div>
+          <button class="avatar" id="avatarBtn" title="账号与设置">N</button>
         </div>
       </header>
 
       <div class="content" id="content">
         <div id="listView">
         <div class="page-head">
-          <div>
+          <div class="page-title-wrap">
             <h1 id="pageTitle">全部笔记</h1>
+            <p class="page-sub" id="pageSubtitle">浏览、整理和搜索你的笔记</p>
           </div>
-          <button class="btn-dark capsule" id="newNoteBtn">＋ 新建笔记</button>
+          <button class="btn-dark new-note-btn" id="newNoteBtn">＋ 新建笔记</button>
         </div>
 
         <div class="stat-strip" id="statStrip"></div>
@@ -82,16 +90,16 @@
         <div class="tabs-row">
           <div class="tabs" id="sorts"></div>
           <div class="row-right">
-            <span class="result-count" id="resultCount">0 个笔记</span>
+            <span class="result-count" id="resultCount">0 篇笔记</span>
             <div class="views" id="views">
-              <button data-view="triple" title="三平铺">
-                <svg viewBox="0 0 20 20"><rect x="2" y="3" width="4" height="14" rx="1.2" /><rect x="8" y="3" width="4" height="14" rx="1.2" /><rect x="14" y="3" width="4" height="14" rx="1.2" /></svg>
+              <button data-view="grid" title="网格视图">
+                <svg viewBox="0 0 20 20"><rect x="3" y="3" width="6" height="6" rx="1.6" /><rect x="11" y="3" width="6" height="6" rx="1.6" /><rect x="3" y="11" width="6" height="6" rx="1.6" /><rect x="11" y="11" width="6" height="6" rx="1.6" /></svg>
               </button>
-              <button data-view="grid" title="网格">
-                <svg viewBox="0 0 20 20"><rect x="2" y="3" width="7" height="14" rx="1.5" /><rect x="11" y="3" width="7" height="14" rx="1.5" /></svg>
+              <button data-view="triple" title="三栏平铺">
+                <svg viewBox="0 0 20 20"><rect x="2" y="4" width="4" height="12" rx="1.2" /><rect x="8" y="4" width="4" height="12" rx="1.2" /><rect x="14" y="4" width="4" height="12" rx="1.2" /></svg>
               </button>
-              <button data-view="list" title="列表">
-                <svg viewBox="0 0 20 20"><rect x="2" y="4" width="16" height="4" rx="1.5" /><rect x="2" y="12" width="16" height="4" rx="1.5" /></svg>
+              <button data-view="list" title="列表视图">
+                <svg viewBox="0 0 20 20"><path d="M3 5h14M3 10h14M3 15h14" stroke-linecap="round" /></svg>
               </button>
             </div>
           </div>
@@ -100,6 +108,7 @@
         <div class="search-tools" id="searchTools" hidden></div>
 
         <section class="grid" id="grid"></section>
+        <div class="list-foot" id="listFoot"></div>
         </div>
 
         <div id="detailView" hidden></div>
