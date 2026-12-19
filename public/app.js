@@ -3293,7 +3293,7 @@ function bindEvents() {
     if (inner) inner.scrollTop = 0;
   });
 
-  // 导航点击（只读态：切换分类）
+  // 导航点击（只读态：切换分类 / 标签；已选中的标签再点一次取消，回到「全部笔记」）
   $('#navBody').addEventListener('click', async (e) => {
     const quickAdd = e.target.closest('[data-quick-add]');
     if (quickAdd) {
@@ -3304,7 +3304,13 @@ function bindEvents() {
     const navBtn = e.target.closest('[data-nav]');
     if (!navBtn) return;
     if (!(await leaveEditOk())) return;
-    state.nav = { type: navBtn.dataset.nav, id: navBtn.dataset.id || null };
+    const type = navBtn.dataset.nav;
+    const id = navBtn.dataset.id || null;
+    if (type === 'tag' && state.nav.type === 'tag' && state.nav.id === id) {
+      state.nav = { type: 'all', id: null };
+    } else {
+      state.nav = { type, id };
+    }
     state.route = 'list';
     state.currentId = null;
     state.draft = null;
