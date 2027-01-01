@@ -3346,7 +3346,23 @@ function syncBackupWeekdayRow() {
   if (row && freq) row.hidden = freq !== 'weekly';
 }
 
+/* 认证方式切换：令牌登录时收起账号 / 密码行，露出令牌行 */
+function syncBackupAuthMode() {
+  const isToken = segValue('#bkAuthMode') === 'token';
+  const tokenRow = $('#bkTokenRow');
+  if (tokenRow) tokenRow.hidden = !isToken;
+  const userRow = $('#bkUser')?.closest('.row');
+  const passRow = $('#bkPass')?.closest('.row');
+  if (userRow) userRow.hidden = isToken;
+  if (passRow) passRow.hidden = isToken;
+  const userLabel = $('#bkUserLabel');
+  if (userLabel) userLabel.textContent = isToken ? '账号（令牌登录时不用填）' : 'WebDAV 用户名';
+  const passLabel = $('#bkPassLabel');
+  if (passLabel) passLabel.textContent = isToken ? '令牌登录时不需要密码' : '留空表示沿用已保存的密码';
+}
+
 function backupFormBody() {
+  const authMode = segValue('#bkAuthMode') === 'token' ? 'token' : 'password';
   const body = {
     enabled: $('#bkEnabled').checked,
     url: $('#bkUrl').value.trim(),
@@ -3358,9 +3374,15 @@ function backupFormBody() {
     weekday: Number(segValue('#bkWeekday')) || 0,
     keepDays: Number(segValue('#bkKeep')) || 0,
     tzOffset: tzOffsetMinutes(),
+    authMode,
   };
-  const pass = $('#bkPass').value;
-  if (pass) body.pass = pass; // 留空 = 沿用已保存的密码
+  if (authMode === 'token') {
+    const token = $('#bkToken').value.trim();
+    if (token) body.token = token; // 留空 = 沿用已保存的令牌
+  } else {
+    const pass = $('#bkPass').value;
+    if (pass) body.pass = pass; // 留空 = 沿用已保存的密码
+  }
   return body;
 }
 
@@ -3391,6 +3413,7 @@ async function loadBackupConfig() {
     $('#bkUrl').value = cfg.url || '';
     $('#bkUser').value = cfg.user || '';
     $('#bkDir').value = cfg.dir || 'notes';
+    setSegValue('#bkAuthMode', cfg.auth_mode === 'token' ? 'token' : 'password');
     setSegValue('#bkFreq', cfg.freq === 'weekly' ? 'weekly' : 'daily');
     setTimeWheel(
       typeof cfg.hour === 'number' ? cfg.hour : 3,
@@ -3402,6 +3425,9 @@ async function loadBackupConfig() {
     $('#bkTz').value = tzLabel(tzOffsetMinutes());
     $('#bkPass').value = '';
     $('#bkPass').placeholder = cfg.has_pass ? '已保存的密码（留空不改）' : '还没设置密码';
+    $('#bkToken').value = '';
+    $('#bkToken').placeholder = cfg.has_token ? '已保存的令牌（留空不改）' : '还没设置令牌';
+    syncBackupAuthMode();
     syncBackupWeekdayRow();
     renderBackupLast(cfg.last);
   } catch (e) {
@@ -3416,6 +3442,10 @@ async function pushBackupConfig() {
     if (res.config.dir) $('#bkDir').value = res.config.dir;
     $('#bkPass').value = '';
     $('#bkPass').placeholder = res.config.has_pass ? '已保存的密码（留空不改）' : '还没设置密码';
+    $('#bkToken').value = '';
+    $('#bkToken').placeholder = res.config.has_token ? '已保存的令牌（留空不改）' : '还没设置令牌';
+    setSegValue('#bkAuthMode', res.config.auth_mode === 'token' ? 'token' : 'password');
+    syncBackupAuthMode();
   }
   return res;
 }
@@ -3544,6 +3574,8 @@ async function dirPickerLoad(path) {
         url: $('#bkUrl').value.trim(),
         user: $('#bkUser').value.trim(),
         pass: $('#bkPass').value,
+        token: $('#bkToken').value.trim(),
+        authMode: segValue('#bkAuthMode') === 'token' ? 'token' : 'password',
         dir: dirPickerPath,
       },
     });
@@ -3566,6 +3598,7 @@ function openDirPicker() {
   autoCompleteWebdavUrl(false);
   const url = $('#bkUrl').value.trim();
   const user = $('#bkUser').value.trim();
+  const isToken = segValue('#bkAuthMode') === 'token';
   if (!url) {
     toast('先填写 WebDAV 地址', true);
     $('#bkUrl').focus();
@@ -3576,9 +3609,14 @@ function openDirPicker() {
     $('#bkUrl').focus();
     return;
   }
-  if (!user) {
+  if (!isToken && !user) {
     toast('先填写 WebDAV 账号', true);
     $('#bkUser').focus();
+    return;
+  }
+  if (isToken && !$('#bkToken').value.trim()) {
+    toast('先填写 WebDAV 令牌', true);
+    $('#bkToken').focus();
     return;
   }
   const modal = $('#dirPickerModal');
@@ -4156,6 +4194,7 @@ function bindEvents() {
       if (!btn) return;
       setSegValue('#' + box.id, btn.dataset.value);
       if (box.id === 'bkFreq') syncBackupWeekdayRow();
+      if (box.id === 'bkAuthMode') syncBackupAuthMode();
     });
   });
   const dirPickerModal = $('#dirPickerModal');

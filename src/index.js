@@ -1688,13 +1688,15 @@ const MCP_TOOLS = [
     name: 'configure_webdav_backup',
     title: '配置 WebDAV 自动备份',
     description:
-      '替用户把 WebDAV 自动备份配好：支持坚果云（dav.jianguoyun.com/dav/）、Nextcloud、群晖等。只传需要改的字段，其余保持不变；verify 默认 true，会先上传一个测试文件确认地址与账号可用，失败则不保存。用户说「帮我自动备份到坚果云 / 网盘」时用这个工具，配完可以用 run_backup_now 立刻跑一次。密码保存在服务端，返回只显示是否已设置。',
+      '替用户把 WebDAV 自动备份配好：支持坚果云（dav.jianguoyun.com/dav/）、Nextcloud、群晖、OpenList 等。只传需要改的字段，其余保持不变；verify 默认 true，会先上传一个测试文件确认地址与凭据可用，失败则不保存。用户说「帮我自动备份到坚果云 / 网盘」时用这个工具，配完可以用 run_backup_now 立刻跑一次。密码 / 令牌保存在服务端，返回只显示是否已设置。',
     inputSchema: {
       type: 'object',
       properties: {
         url: { type: 'string', description: 'WebDAV 根地址，例如 https://dav.jianguoyun.com/dav/' },
         username: { type: 'string', description: 'WebDAV 用户名（坚果云填登录邮箱）' },
         password: { type: 'string', description: 'WebDAV 密码 / 应用密码；不传表示沿用已保存的密码' },
+        token: { type: 'string', description: 'WebDAV 令牌（OpenList 的管理员 Token）；不传表示沿用已保存的令牌' },
+        auth_mode: { type: 'string', enum: ['password', 'token'], description: '认证方式：password 用账号密码（Basic）/ token 用令牌（Bearer，OpenList 可用），默认沿用当前设置' },
         dir: { type: 'string', description: '备份目录（相对地址，默认 notes；不存在会自动创建）' },
         frequency: { type: 'string', enum: ['daily', 'weekly'], description: '备份频率：daily 每天 / weekly 每周，默认 daily' },
         hour: { type: 'number', description: '执行时间的小时（0-23，按 tz_offset 时区算），默认 3 点' },
@@ -2354,10 +2356,15 @@ function backupConfigText(cfg) {
           cfg.last.name ? ` · ${cfg.last.name}` : ''
         }${cfg.last.msg ? ` · ${cfg.last.msg}` : ''}`
       : '还没有执行过';
+  const authMode = cfg.auth_mode === 'token' ? 'token' : 'password';
+  const credential =
+    authMode === 'token'
+      ? `认证：令牌登录（Bearer）｜令牌：${cfg.has_token ? '已保存' : '未设置'}`
+      : `认证：账号密码（Basic）｜账号：${cfg.user || '（未配置）'}｜密码：${cfg.has_pass ? '已保存' : '未设置'}`;
   return [
     `自动备份：${cfg.enabled ? '已开启' : '未开启'}`,
     `地址：${cfg.url || '（未配置）'}`,
-    `账号：${cfg.user || '（未配置）'}｜密码：${cfg.has_pass ? '已保存' : '未设置'}`,
+    credential,
     `目录：${cfg.dir || 'notes'}（相对地址）`,
     `时间：${backupScheduleText(cfg)}`,
     `保留：${cfg.keep ? `${cfg.keep} 天` : '永久保留'}`,
@@ -2375,6 +2382,8 @@ async function toolConfigureWebdav(args, env) {
   if (args.url !== undefined) patch.url = String(args.url);
   if (args.username !== undefined) patch.user = String(args.username);
   if (args.password !== undefined) patch.pass = String(args.password);
+  if (args.token !== undefined) patch.token = String(args.token);
+  if (args.auth_mode !== undefined) patch.authMode = String(args.auth_mode);
   if (args.dir !== undefined) patch.dir = String(args.dir);
   if (args.frequency !== undefined) patch.freq = String(args.frequency);
   if (args.hour !== undefined) patch.hour = Number(args.hour);
@@ -2385,7 +2394,10 @@ async function toolConfigureWebdav(args, env) {
   if (args.enabled !== undefined) patch.enabled = !!args.enabled;
 
   // 传了地址或密码，默认先验一次连接；只想改时间/保留天数就不折腾网盘
-  const verify = args.verify !== undefined ? !!args.verify : args.url !== undefined || args.password !== undefined;
+  const verify =
+    args.verify !== undefined
+      ? !!args.verify
+      : args.url !== undefined || args.password !== undefined || args.token !== undefined;
 
   const res = await applyWebdavConfig(env, patch, { verify });
   if (res.error) return { error: true, text: `配置没有保存：${res.message}` };

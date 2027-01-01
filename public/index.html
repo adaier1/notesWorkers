@@ -281,13 +281,28 @@
               </div>
 
               <div class="row">
-                <div class="row-label">账号<span>WebDAV 用户名</span></div>
+                <div class="row-label">账号<span id="bkUserLabel">WebDAV 用户名</span></div>
                 <div class="row-control"><input id="bkUser" type="text" autocomplete="off" spellcheck="false" /></div>
               </div>
 
               <div class="row">
-                <div class="row-label">密码<span>留空表示沿用已保存的密码</span></div>
+                <div class="row-label">认证方式<span>OpenList 可用令牌登录，免去账号密码</span></div>
+                <div class="row-control">
+                  <div class="tabs seg-tabs" id="bkAuthMode" role="tablist" aria-label="认证方式">
+                    <button type="button" class="sort-btn is-active" data-value="password" role="tab" aria-selected="true">密码登录</button>
+                    <button type="button" class="sort-btn" data-value="token" role="tab" aria-selected="false">令牌登录</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="row">
+                <div class="row-label">密码<span id="bkPassLabel">留空表示沿用已保存的密码</span></div>
                 <div class="row-control"><input id="bkPass" type="password" autocomplete="new-password" placeholder="已保存的密码" /></div>
+              </div>
+
+              <div class="row" id="bkTokenRow" hidden>
+                <div class="row-label">令牌<span id="bkTokenLabel">OpenList 管理员 Token；留空表示沿用已保存的令牌</span></div>
+                <div class="row-control"><input id="bkToken" type="password" autocomplete="new-password" placeholder="已保存的令牌" /></div>
               </div>
 
               <div class="row">

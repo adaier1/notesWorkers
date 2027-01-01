@@ -295,7 +295,7 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 
 ### get_backup_config
 
-只读，无参数。返回一段文本：是否开启、地址、账号、密码「已保存 / 未设置」、目录、频率与执行时间（带 `UTC+08:00` 这类偏移）、保留天数、最近一次备份的时间 / 结果 / 文件名 / 体积。密码永远不回明文，这是设计如此。
+只读，无参数。返回一段文本：是否开启、地址、认证方式（`账号密码（Basic）` 或 `令牌登录（Bearer）`）、账号或令牌「已保存 / 未设置」、目录、频率与执行时间（带 `UTC+08:00` 这类偏移）、保留天数、最近一次备份的时间 / 结果 / 文件名 / 体积。密码和令牌永远不回明文，这是设计如此。
 
 ### configure_webdav_backup
 
@@ -303,6 +303,8 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 | --- | --- |
 | `url` | WebDAV 根地址，如 `https://dav.jianguoyun.com/dav/`（坚果云、Nextcloud、群晖都行） |
 | `username` / `password` | 账号与应用密码；`password` 不传 = 沿用已保存的密码 |
+| `token` | WebDAV 令牌（OpenList 管理员 Token）；`token` 不传 = 沿用已保存的令牌 |
+| `auth_mode` | `password`（账号密码，Basic）/ `token`（令牌，Bearer，OpenList 可用）；不传 = 沿用当前设置 |
 | `dir` | 备份目录，相对地址，默认 `notes`；不存在会逐级 `MKCOL` 创建 |
 | `frequency` | `daily` / `weekly` |
 | `hour` | 0–23，按 `tz_offset` 的时区算，默认 3 点 |
@@ -310,13 +312,15 @@ id 不存在时 `isError: true`，文本「没有找到 id 为 xxx 的笔记」�
 | `keep_days` | 旧备份保留天数，`0` = 永久，默认 30 |
 | `tz_offset` | 相对 UTC 的分钟数，中国是 `480`，默认 480 |
 | `enabled` | 是否开启自动备份，不传 = 沿用当前状态 |
-| `verify` | 不传时：只要给了 `url` 或 `password` 就先验证 |
+| `verify` | 不传时：只要给了 `url`、`password` 或 `token` 就先验证 |
 
 **只传要改的字段**，其余保持不变（例如只调 `hour` 不会把地址和密码清掉）。`verify` 会先上传一个测试文件、成功后立刻删掉，**验证不过不会写库**，返回 `isError: true` + 原因（地址端口不对、账号密码错都会被拦下）。
 
 返回文本 = 完整配置摘要 +（验证过的话）`连接测试：通过`。
 
 ⚠️ 密码以明文存在用户自己的 D1 `app_settings` 里，工具读不到也回不出明文。配置时提醒用户用网盘的**应用专用密码**，随时可吊销。
+
+⚠️ OpenList 令牌等价于管理员权限：OpenList 的 WebDAV 认证在 Basic 失败后会回退检查 `Authorization: Bearer <令牌>`，命中即以 admin 身份放行，所以令牌登录**不需要账号密码**。但仍受该账号自身的「WebDAV 读取 / WebDAV 管理」权限约束，备份要上传 + 删除旧文件需要勾上 **WebDAV 管理**。令牌同样是明文存服务端，泄露后请到 OpenList 后台「其他设置」重置 Token。
 
 ### run_backup_now
 

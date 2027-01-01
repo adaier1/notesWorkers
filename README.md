@@ -92,7 +92,7 @@ https://<你的域名>/mcp?key=<这条密钥自己的 key>
 | `update_note` | 改标题 / 正文 / 分类 / 标签 / 状态；正文里同样可用 `[[笔记标题]]` 建立关联与 Markdown 超链接 |
 | `list_categories` | 列出分类与标签及笔记数 |
 | `get_backup_config` | 查看 WebDAV 自动备份配置与最近一次备份结果（密码只显示是否已设置） |
-| `configure_webdav_backup` | 让 agent 直接把 WebDAV 自动备份配好：地址、账号、密码、目录、每天 / 每周 + 执行时间（时、分）、旧备份保留天数。只传要改的字段即可；默认先上传测试文件验证连接，失败不落库 |
+| `configure_webdav_backup` | 让 agent 直接把 WebDAV 自动备份配好：地址、账号、密码或令牌（`auth_mode` 选 `password` / `token`）、目录、每天 / 每周 + 执行时间（时、分）、旧备份保留天数。只传要改的字段即可；默认先上传测试文件验证连接，失败不落库 |
 | `run_backup_now` | 不等定时，立刻备份一次并清理过期备份 |
 | `prune_backups` | 按当前保留天数手动清理远程旧备份 |
 
@@ -184,17 +184,20 @@ NOTES_MCP_URL='https://xxx.workers.dev/mcp?key=...' bash skill/notes-mcp/scripts
 
 ### WebDAV 自动备份
 
-填坚果云、Nextcloud、群晖等支持 WebDAV 的地址即可（坚果云地址形如 `https://dav.jianguoyun.com/dav/`，账号填登录邮箱 + 应用密码）。
+填坚果云、Nextcloud、群晖、OpenList 等支持 WebDAV 的地址即可（坚果云地址形如 `https://dav.jianguoyun.com/dav/`，账号填登录邮箱 + 应用密码）。
 
 | 配置 | 说明 |
 | --- | --- |
 | 地址 / 账号 / 密码 | 地址路径里没有 `dav` 会自动补 `/dav/`（如 `http://host:5244/` → `http://host:5244/dav/`）；密码只存服务端，接口只回「是否已设置」，页面留空表示沿用已保存的密码 |
+| 认证方式 | 密码上方有胶囊选择：**密码登录**（Basic，通用 WebDAV）/ **令牌登录**（Bearer，OpenList 可用）。切到令牌登录会收起账号与密码行、露出令牌输入框 |
+| 令牌 | OpenList 管理员 Token（后台「其他设置」里那串）。OpenList 的 WebDAV 认证在 Basic 失败后会回退检查 `Authorization: Bearer <令牌>`，命中即以 admin 身份放行，所以令牌登录不需要账号密码。令牌同样只存服务端，接口只回「是否已设置」 |
 | 目录 | 可手动输入，也可点右侧文件夹图标弹窗浏览账号下的目录并选择（支持进入子目录、返回上级、直接选当前目录）；不存在会逐级 `MKCOL` 创建 |
 | 频率 + 时间 | 每天或每周（星期几点选胶囊 Tab）+ 备份时间：时、分两列横向排列的竖向滚轮，数字上下滑动选择（0–23 时 / 0–59 分，支持鼠标滚轮 / 触摸 / 点击 / 方向键）；按浏览器时区换算后存成 `UTC 偏移`，Worker 每小时检查一次，到点后一小时内执行 |
 | 清理旧备份 | 胶囊 Tab 选择保留 7 / 30 / 90 天或永久；每次上传成功后用 `PROPFIND` 列目录，只删本站 `notes-backup-*.json` 中超期的文件 |
 
 - 调度靠 `wrangler.jsonc` 里每小时一次 cron（`:07`），**是否到点由应用层判断**：过了设定小时就跑（按最近一次计划时刻判断，跨午夜一小时内也会补跑）、成功过就跳过、失败会在下一个整点重试。改时间 / 频率不需要重新部署，但**首次启用 cron 触发器需要重新部署一次**。
 - **端口限制**：Cloudflare Worker 出站只能访问标准端口 80 / 443；如果 WebDAV 服务跑在 `:5244` 这类非标准端口，Worker 请求会得到 HTTP 403（并非账号密码错误）。请用反向代理或 Cloudflare Tunnel 把它暴露成 `https://域名/dav/` 后再填。地址走 HTTPS 也能避免 Basic 认证密码明文传输。
+- **OpenList 权限**：令牌登录以 admin 身份放行，但仍受该账号自身的「WebDAV 读取 / WebDAV 管理」权限约束；备份要上传 + 删除旧文件，需要勾上 **WebDAV 管理**（以及创建目录或上传、删除等文件系统权限）。
 - 手动入口：设置页的「测试连接」（上传测试文件后立即删除）、「立即备份」；也提供了 `POST /api/backup/webdav/prune` 手动清理。
 - 不用页面也能配：MCP 的 `configure_webdav_backup` 一句话配好（Agent 侧），例如「帮我把备份配到坚果云，每天 3 点，保留 30 天」。
 
@@ -279,7 +282,7 @@ Cloudflare 面板 → Workers & Pages → 选中 `notes-workers` → Settings �
 - `categories`：分类，归属某个分组，带 `icon` 与 `sort`
 - `tags`：标签，带 `hue`（色相，决定小圆点和标签底色）
 - `auth`：单行凭据表（`username / salt / hash / iterations`），由首次登录或设置页写入
-- `app_settings`：键值配置，存备份相关键（`backup_url / backup_user / backup_pass / backup_dir / backup_freq / backup_hour / backup_minute / backup_weekday / backup_keep_days / backup_tz_offset / backup_last_*`）与 MCP 初始化标记 `mcp_keys_seeded`
+- `app_settings`：键值配置，存备份相关键（`backup_url / backup_user / backup_pass / backup_token / backup_auth_mode / backup_dir / backup_freq / backup_hour / backup_minute / backup_weekday / backup_keep_days / backup_tz_offset / backup_last_*`）与 MCP 初始化标记 `mcp_keys_seeded`
 - `mcp_keys`（0006）：多 MCP 密钥，每行一条设备接入凭据（`id / name / key / created_at / last_used_at / last_used_ip`），`key` 唯一；MCP 端点按 `key` 匹配到设备并更新最近使用时间
 - `notes`：笔记，`tags` 存 JSON 数组；`excerpt` 和 `word_count` 在写入时由 Worker 生成
 - `note_categories`：笔记 ↔ 分类的关联表（一篇笔记可挂多个分类，`sort` 决定展示顺序）。`notes.category_id` 退化为「主分类」= 第一个勾选的分类，只为兼容旧逻辑保留
@@ -344,7 +347,7 @@ POST   /api/backup/import      { backup: <导出的 JSON> } 覆盖式恢复（�
 GET    /api/backup/webdav      当前 WebDAV 配置 + 最近一次备份结果（密码脱敏）
 POST   /api/backup/webdav      保存配置（只传要改的字段；缺省沿用；地址自动补全 /dav/）
 POST   /api/backup/webdav/test 用当前配置试传一个测试文件
-POST   /api/backup/webdav/list 用当前表单的地址/账号/密码列出 WebDAV 子文件夹（目录选择弹窗用）
+POST   /api/backup/webdav/list 用当前表单的地址/账号/密码或令牌列出 WebDAV 子文件夹（目录选择弹窗用）
 POST   /api/backup/webdav/run  立刻备份一次（含按保留天数清理）
 POST   /api/backup/webdav/prune 只清理过期备份
 ```
@@ -361,7 +364,7 @@ POST   /api/backup/webdav/prune 只清理过期备份
 - **初始密码是公开的**（`admin123`），部署完必须第一时间改掉；设置页会一直提示，直到你换掉它。
 - 忘记密码时：删掉 `auth` 表那一行（`DELETE FROM auth`），下次登录会用 `admin` / `admin123` 重新初始化。
 - MCP 端点只认 URL 里的密钥（或 `Authorization: Bearer`），务必走 HTTPS；每条密钥对应一台设备，密钥一旦贴到别处就等于把写笔记的权限给出去了，记得在设置里重置或删除那一条（不影响其他设备）。
-- 备份的 WebDAV 密码以明文存在你自己的 D1 的 `app_settings` 里（单用户库，没有额外的加密层）；不放心可以用网盘的「应用专用密码」，随时可吊销。
+- 备份的 WebDAV 密码 / 令牌以明文存在你自己的 D1 的 `app_settings` 里（单用户库，没有额外的加密层）；不放心可以用网盘的「应用专用密码」，随时可吊销。OpenList 令牌等价于管理员权限，泄露后请到后台「其他设置」重置 Token。
 - 自动备份依赖 cron 触发器，`wrangler.jsonc` 已写入 `triggers.crons`，**改了触发器必须重新部署**；本地调试用 `wrangler dev --test-scheduled` 配合 `/__scheduled?cron=7+*+*+*+*` 触发。
 - 导入是覆盖式的：会清空现有分组 / 分类 / 标签 / 笔记 / 关联，建议先导出一份；导出文件里含正文，注意存放位置。
 

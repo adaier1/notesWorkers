@@ -70,6 +70,8 @@ const SETTING_KEYS = {
   url: 'backup_url',
   user: 'backup_user',
   pass: 'backup_pass',
+  token: 'backup_token',
+  authMode: 'backup_auth_mode',
   dir: 'backup_dir',
   freq: 'backup_freq',
   hour: 'backup_hour',
@@ -123,11 +125,16 @@ async function readConfig(env) {
   const keep = Math.max(0, num('keep', 30));
   const tz = Math.min(840, Math.max(-720, num('tz', 480)));
 
+  // 认证方式：password（账号 + 密码，Basic Auth）/ token（OpenList 令牌，Bearer）
+  const authMode = pick('authMode') === 'token' ? 'token' : 'password';
+
   return {
     enabled: pick('enabled') === '1',
     url: normalizeWebdavUrl(pick('url')),
     user: pick('user'),
     pass: pick('pass'),
+    token: pick('token'),
+    authMode,
     dir: pick('dir') || 'notes',
     freq,
     hour,
@@ -160,6 +167,8 @@ export async function webdavPublicConfig(env) {
     keep: cfg.keep,
     tz: cfg.tz,
     has_pass: !!cfg.pass,
+    has_token: !!cfg.token,
+    auth_mode: cfg.authMode,
     last: cfg.last,
   };
 }
@@ -199,6 +208,10 @@ export async function applyWebdavConfig(env, patch = {}, { verify = false } = {}
   const enabled = patch.enabled === undefined ? cur.enabled : !!patch.enabled;
   // 密码：不传 = 沿用；传空串 = 清空
   const pass = patch.pass === undefined ? cur.pass : String(patch.pass);
+  // 令牌：不传 = 沿用；传空串 = 清空
+  const token = patch.token === undefined ? cur.token : String(patch.token).trim();
+  // 认证方式：password（Basic）/ token（OpenList 令牌，Bearer）
+  const authMode = use(patch.authMode, cur.authMode) === 'token' ? 'token' : 'password';
 
   if (url && !/^https?:\/\//i.test(url)) {
     return { error: 'bad_url', message: 'WebDAV 地址要以 http:// 或 https:// 开头' };
@@ -206,10 +219,13 @@ export async function applyWebdavConfig(env, patch = {}, { verify = false } = {}
   if (enabled && !url) {
     return { error: 'missing_url', message: '开启自动备份前要先填 WebDAV 地址' };
   }
+  if (enabled && authMode === 'token' && !token) {
+    return { error: 'missing_token', message: '令牌登录模式下要先填 WebDAV 令牌' };
+  }
 
   let verified = null;
   if (verify && url) {
-    const probe = await probeWebdav({ url, user, pass, dir });
+    const probe = await probeWebdav({ url, user, pass, token, authMode, dir });
     if (probe.error) return { error: 'verify_failed', message: `连接测试没过：${probe.message}` };
     verified = true;
   }
@@ -225,6 +241,8 @@ export async function applyWebdavConfig(env, patch = {}, { verify = false } = {}
   await setSetting(env, SETTING_KEYS.tz, tz);
   await setSetting(env, SETTING_KEYS.enabled, enabled ? '1' : '0');
   await setSetting(env, SETTING_KEYS.pass, pass);
+  await setSetting(env, SETTING_KEYS.token, token);
+  await setSetting(env, SETTING_KEYS.authMode, authMode);
 
   return { ok: true, verified, config: await webdavPublicConfig(env) };
 }
@@ -436,7 +454,7 @@ function nonStandardPort(url) {
 }
 
 function webdavStatusHint(status, url) {
-  if (status === 401) return '：账号或密码不对';
+  if (status === 401) return '：账号或密码不对（令牌模式下请检查令牌是否填错、是否已失效）';
   if (status === 403) {
     const port = nonStandardPort(url);
     if (port) {
@@ -450,6 +468,13 @@ function webdavStatusHint(status, url) {
 }
 
 function authHeader(cfg) {
+  // 令牌登录（OpenList 等）：Authorization: Bearer <token>
+  // OpenList 的 WebDAV 认证在 BasicAuth 失败后会回退检查 Bearer 头，命中管理员令牌即以 admin 身份放行。
+  if (cfg && cfg.authMode === 'token') {
+    const tk = String(cfg.token || '').trim();
+    // 令牌模式下不再回退到 Basic：避免用户选了令牌却悄悄用旧密码发出请求
+    return `Bearer ${tk}`;
+  }
   const raw = `${cfg.user || ''}:${cfg.pass || ''}`;
   const bytes = new TextEncoder().encode(raw);
   let bin = '';
@@ -568,6 +593,9 @@ export async function pruneOldBackups(env) {
 /* 用一份配置试传一个测试文件，成功就删掉；不写库 */
 async function probeWebdav(cfg) {
   if (!cfg.url) return { error: 'missing_url', message: '先填 WebDAV 地址' };
+  if (cfg.authMode === 'token' && !String(cfg.token || '').trim()) {
+    return { error: 'missing_token', message: '令牌登录模式下要先填 WebDAV 令牌' };
+  }
   try {
     await ensureDirs(cfg);
     const name = `.notes-backup-test-${Date.now()}.json`;
@@ -606,14 +634,20 @@ export async function listWebdavDirectories(env, body = {}) {
   const url = normalizeWebdavUrl(String(body.url === undefined ? cur.url : body.url).trim());
   const user = String(body.user === undefined ? cur.user : body.user).trim();
   const pass = body.pass ? String(body.pass) : cur.pass;
+  const token = body.token ? String(body.token).trim() : cur.token;
+  const authMode = body.authMode === 'token' ? 'token' : body.authMode === 'password' ? 'password' : cur.authMode;
   let dir = String(body.dir === undefined ? '' : body.dir)
     .trim()
     .replace(/^\/+|\/+$/g, '');
 
   if (!url) return { error: 'missing_url', message: '先填 WebDAV 地址' };
   if (!/^https?:\/\//i.test(url)) return { error: 'bad_url', message: 'WebDAV 地址要以 http:// 或 https:// 开头' };
-  if (!user) return { error: 'missing_user', message: '先填 WebDAV 账号' };
-  if (!pass) return { error: 'missing_pass', message: '先填 WebDAV 密码' };
+  if (authMode === 'token') {
+    if (!token) return { error: 'missing_token', message: '先填 WebDAV 令牌' };
+  } else {
+    if (!user) return { error: 'missing_user', message: '先填 WebDAV 账号' };
+    if (!pass) return { error: 'missing_pass', message: '先填 WebDAV 密码' };
+  }
 
   const base = url.replace(/\/+$/, '');
   const propfind = (path) => {
@@ -621,7 +655,7 @@ export async function listWebdavDirectories(env, body = {}) {
     return fetch(`${base}${seg}/`, {
       method: 'PROPFIND',
       headers: {
-        authorization: authHeader({ user, pass }),
+        authorization: authHeader({ user, pass, token, authMode }),
         depth: '1',
         'content-type': 'application/xml; charset=utf-8',
       },
